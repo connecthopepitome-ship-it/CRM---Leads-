@@ -1,7 +1,7 @@
 /** FR-017 company profile, tax regime, multi-country and multi-currency. */
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { GST_STATES, COUNTRIES, CURRENCIES, UAE_EMIRATES, validateGstin, validateTrn } from '@ss/domain';
+import { GST_STATES, COUNTRIES, COUNTRY_LIST, CURRENCIES, UAE_EMIRATES, validateGstin, validateTrn } from '@ss/domain';
 import { get, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useAction } from '../../features/hooks';
@@ -181,7 +181,7 @@ export function Company() {
           label="Country"
           value={f.country}
           onChange={(e) => handleCountryChange(e.target.value)}
-          options={(Array.isArray(COUNTRIES) ? COUNTRIES : Object.values(COUNTRIES)).map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))}
+          options={(COUNTRY_LIST || []).map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))}
         />
 
         <SelectField

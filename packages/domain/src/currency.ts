@@ -175,6 +175,9 @@ const createCountriesHybrid = (): CountryConfig[] & Record<string, CountryConfig
     arr[code] = item;
     arr[code.toLowerCase()] = item;
   }
+  arr.map = Array.prototype.map.bind(arr);
+  arr.filter = Array.prototype.filter.bind(arr);
+  arr.find = Array.prototype.find.bind(arr);
   return arr;
 };
 

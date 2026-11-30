@@ -228,8 +228,8 @@ export function determineTax(input?: TaxDeterminationInput | null): TaxDetermina
   const company = safeInput.company || { country: 'IN', stateCode: '29', taxRegistered: true, taxRegime: 'IN_GST' };
   const customer = safeInput.customer || { country: 'IN', stateCode: '29', taxStatus: 'unregistered' };
 
-  const compCountry = (company.country || 'IN').toUpperCase();
-  const custCountry = (customer.country || 'IN').toUpperCase();
+  const compCountry = ((company && company.country) || 'IN').toUpperCase();
+  const custCountry = ((customer && customer.country) || 'IN').toUpperCase();
   const taxRegime: TaxRegime = company.taxRegime || (compCountry === 'IN' ? 'IN_GST' : compCountry === 'AE' ? 'AE_VAT' : 'NONE');
 
   const pos = determinePlaceOfSupply(company, customer, placeOfSupplyOverride);

@@ -1,7 +1,7 @@
 /** Customer create (FR-074). Multi-country, multi-currency & tax determination aware. */
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { GST_STATES, COUNTRIES, CURRENCIES, UAE_EMIRATES, validateGstin, validateTrn } from '@ss/domain';
+import { GST_STATES, COUNTRIES, COUNTRY_LIST, CURRENCIES, UAE_EMIRATES, validateGstin, validateTrn } from '@ss/domain';
 import { ApiError, post } from '../lib/api';
 import { useOptions } from '../features/hooks';
 import { Banner, Button, PageHeader, SelectField, TextField, toast } from '../ui';
@@ -371,7 +371,7 @@ export default function CustomerForm() {
               label="Country"
               value={f.country}
               onChange={(e) => handleCountryChange(e.target.value)}
-              options={(Array.isArray(COUNTRIES) ? COUNTRIES : Object.values(COUNTRIES)).map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))}
+              options={(COUNTRY_LIST || []).map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))}
             />
 
             <SelectField

@@ -5,11 +5,11 @@ import { computeDocument, determineTax, formatCurrency, GST_STATES, CURRENCIES, 
 import { ApiError, get, patch, post } from '../lib/api';
 import { money, toPaise } from '../lib/format';
 import { useOptions } from '../features/hooks';
-import { Banner, Button, Field, PageHeader, Select, Skeleton, toast } from '../ui';
+import { Banner, Button, Dialog, Field, PageHeader, Select, Skeleton, toast } from '../ui';
 import { errorToast } from '../ui/toast';
 import { 
   Check, FileText, Plus, Trash2, User, Users, UserSquare2, Layers, 
-  DollarSign, ShieldCheck, Sparkles, RefreshCw, Calculator, FileCheck 
+  DollarSign, ShieldCheck, Sparkles, RefreshCw, Calculator, FileCheck, Package 
 } from 'lucide-react';
 
 interface Line {
@@ -110,21 +110,38 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
   const [partyType, setPartyType] = useState(isOrder || isInvoice ? 'customer' : (params.get('partyType') ?? 'customer'));
   const [partyId, setPartyId] = useState(params.get('partyId') ?? '');
   const [partySearch, setPartySearch] = useState('');
-  
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [productSearch, setProductSearch] = useState('');
+
+  const newBlankItemLine = (): Line => ({
+    kind: 'item',
+    productId: null,
+    description: '',
+    qty: '1',
+    unit: 'Nos',
+    rate: '',
+    discountPct: '',
+    taxRatePct: '18',
+    taxCategory: 'taxable',
+    hsnSac: '',
+  });
+
+  const newHeadingLine = (desc = ''): Line => ({
+    kind: 'heading',
+    productId: null,
+    description: desc,
+    qty: '0',
+    unit: '',
+    rate: '0',
+    discountPct: '',
+    taxRatePct: '0',
+    taxCategory: 'taxable',
+    hsnSac: '',
+  });
+
   // Clean starter line item
   const [lines, setLines] = useState<Line[]>([
-    {
-      kind: 'item',
-      productId: null,
-      description: '',
-      qty: '1',
-      unit: 'Nos',
-      rate: '',
-      discountPct: '',
-      taxRatePct: '18',
-      taxCategory: 'taxable',
-      hsnSac: '',
-    },
+    newBlankItemLine(),
   ]);
   const [validDays, setValidDays] = useState('15');
   const [pos, setPos] = useState('');
@@ -239,7 +256,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
       customer: selectedParty ? {
         country: (selectedParty as any).country || 'IN',
         stateCode: (selectedParty as any).stateCode || undefined,
-        taxStatus: (selectedParty as any).taxStatus || 'registered',
+        taxStatus: (selectedParty as any).taxStatus || 'unregistered',
         currency: (selectedParty as any).currency || 'INR',
       } : {
         country: 'IN',
@@ -247,8 +264,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
         taxStatus: 'unregistered',
         currency: 'INR',
       },
-      placeOfSupply,
-      docType: isQuote ? 'quotation' : isOrder ? 'order' : 'invoice',
+      placeOfSupplyOverride: placeOfSupply,
+      docKind: isQuote ? 'quotation' : isOrder ? 'order' : 'tax_invoice',
     });
   }, [company.data, selectedParty, placeOfSupply, isQuote, isOrder]);
 
@@ -269,7 +286,42 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     }
   }, [lines, taxDet, docCurrency, exchangeRate, company.data, overall]);
 
-  const upd = (i: number, k: keyof Line, v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const upd = (i: number, k: keyof Line, v: string) => {
+    setLines((ls) =>
+      ls.map((l, j) => {
+        if (j !== i) return l;
+        if (k === 'taxCategory') {
+          const isTaxable = v === 'taxable';
+          return {
+            ...l,
+            taxCategory: v as any,
+            taxRatePct: isTaxable ? (l.taxRatePct === '0' ? '18' : l.taxRatePct) : '0',
+          };
+        }
+        return { ...l, [k]: v };
+      })
+    );
+  };
+
+  const addProductLine = (p: typeof availableProducts[0]) => {
+    setLines((ls) => [
+      ...ls,
+      {
+        kind: 'item',
+        productId: p.id,
+        description: p.description ?? p.label,
+        qty: '1',
+        unit: p.unit ?? 'Nos',
+        rate: String(p.ratePaise / 100),
+        discountPct: '',
+        taxRatePct: String(p.taxRatePct),
+        taxCategory: 'taxable',
+        hsnSac: p.hsnSac ?? '',
+      },
+    ]);
+    setProductPickerOpen(false);
+    toast(`Added "${p.label}"`);
+  };
 
   const pickProduct = (i: number, pid: string) => {
     const p = availableProducts.find((x) => x.id === pid);
@@ -412,6 +464,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     grandTotal: 0,
     subTotal: 0,
     taxable: 0,
+    exemptTotal: 0,
     discountTotal: 0,
     cgst: 0,
     sgst: 0,
@@ -584,7 +637,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                       <span>·</span>
                       <span className="font-mono text-slate-600">{selectedParty.gstin ? `Tax ID: ${selectedParty.gstin}` : 'Unregistered'}</span>
                       <span>·</span>
-                      <span>Place of Supply: {selectedParty.country !== 'IN' ? 'Outside India (96)' : (selectedParty.stateCode ? `${GST_STATES[selectedParty.stateCode] || selectedParty.stateCode} (${selectedParty.stateCode})` : 'Not specified')}</span>
+                      <span>Place of Supply: {selectedParty?.country && selectedParty.country !== 'IN' ? 'Outside India (96)' : (selectedParty?.stateCode ? `${GST_STATES[selectedParty.stateCode] || selectedParty.stateCode} (${selectedParty.stateCode})` : 'Not specified')}</span>
                       <span>·</span>
                       <span className="font-semibold text-blue-700">{selectedParty.currency || 'INR'}</span>
                     </div>
@@ -617,29 +670,30 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={() =>
-                    setLines((ls) => [
-                      ...ls,
-                      {
-                        kind: 'item',
-                        productId: 'prod-3',
-                        description: 'Custom Integration Pack',
-                        qty: '1',
-                        unit: 'Pack',
-                        rate: '8000',
-                        discountPct: '',
-                        taxRatePct: '18',
-                        hsnSac: '998314',
-                      },
-                    ])
-                  }
+                  onClick={() => setLines((ls) => [...ls, newBlankItemLine()])}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors shadow-2xs"
                 >
                   <Plus size={14} />
                   <span>Add Line Item</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProductPickerOpen(true)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+                >
+                  <Package size={14} className="text-emerald-600" />
+                  <span>Add from Products</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLines((ls) => [...ls, newHeadingLine('')])}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-transparent text-xs font-semibold text-slate-500 hover:text-emerald-700 hover:bg-emerald-50/50 transition-colors"
+                >
+                  <FileText size={14} />
+                  <span>Add Section Heading</span>
                 </button>
               </div>
             </div>
@@ -711,14 +765,14 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                   {/* Description Input */}
                   <div className="w-full min-w-0">
                     <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                      Deliverable & Scope Description
+                      {l.kind === 'heading' ? 'Section Heading Title' : 'Deliverable & Scope Description'}
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. Enterprise License Tier or Consultation Deliverables"
+                      placeholder={l.kind === 'heading' ? "e.g. Phase 2 – Integrations" : "e.g. Enterprise License Tier or Consultation Deliverables"}
                       value={l.description}
                       onChange={(e) => upd(i, 'description', e.target.value)}
-                      className="w-full max-w-full min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 shadow-2xs font-medium"
+                      className="w-full max-w-full min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 shadow-2xs font-semibold"
                     />
                   </div>
 
@@ -825,38 +879,26 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             </div>
 
             {/* Bottom Add Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2 w-full max-w-full">
+            <div className="flex flex-wrap items-center gap-2.5 pt-2 w-full max-w-full">
               <button
                 type="button"
-                onClick={() =>
-                  setLines((ls) => [
-                    ...ls,
-                    {
-                      kind: 'item',
-                      productId: null,
-                      description: 'Custom Consulting Deliverable',
-                      qty: '1',
-                      unit: 'Nos',
-                      rate: '10000',
-                      discountPct: '',
-                      taxRatePct: '18',
-                      hsnSac: '998311',
-                    },
-                  ])
-                }
-                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs"
+                onClick={() => setLines((ls) => [...ls, newBlankItemLine()])}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors shadow-2xs"
               >
                 <Plus size={14} />
-                <span>Add Item</span>
+                <span>Add Line Item</span>
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setLines((ls) => [
-                    ...ls,
-                    { ...blank(), kind: 'heading', description: 'Phase 2 Deliverables', qty: '0', taxRatePct: '0' },
-                  ])
-                }
+                onClick={() => setProductPickerOpen(true)}
+                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors shadow-2xs"
+              >
+                <Package size={14} className="text-emerald-600" />
+                <span>Add from Products</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLines((ls) => [...ls, newHeadingLine('')])}
                 className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-emerald-700 hover:bg-emerald-50/50 transition-colors"
               >
                 <FileText size={14} />
@@ -922,8 +964,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                   onChange={(e) => setPos(e.target.value)}
                   className="w-full max-w-full min-h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-800 focus:outline-none focus:ring-4 focus:ring-purple-500/10 focus:border-purple-500 shadow-2xs cursor-pointer font-medium"
                 >
-                  <option value="96">Outside India (96) — Export</option>
-                  <option value="00">UAE / International (00)</option>
+                  <option value="96">96 – Outside India</option>
                   {Object.entries(GST_STATES).map(([v, l]) => (
                     <option key={v} value={v}>
                       {l} ({v})
@@ -1064,6 +1105,13 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                   <span className="font-semibold text-[#202820] tabular-nums">{money(t!.taxable)}</span>
                 </div>
 
+                {((t as any)?.exemptTotal || 0) > 0 && (
+                  <div className="flex justify-between items-center text-[#778477]">
+                    <span>Exempt / Nil / Non-GST</span>
+                    <span className="font-semibold text-[#202820] tabular-nums">{money((t as any).exemptTotal)}</span>
+                  </div>
+                )}
+
                 {t!.cgst > 0 && (
                   <div className="flex justify-between items-center text-[#778477]">
                     <span>CGST (9%)</span>
@@ -1119,6 +1167,51 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
           </div>
         </aside>
       </div>
+
+      {productPickerOpen && (
+        <Dialog title="Add Item from Products Master" onClose={() => setProductPickerOpen(false)}>
+          <div className="space-y-4">
+            <input
+              type="text"
+              placeholder="Search products by name, code or HSN..."
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 font-medium"
+              autoFocus
+            />
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200/80">
+              {availableProducts
+                .filter((p) => {
+                  const q = productSearch.toLowerCase().trim();
+                  return !q || p.label.toLowerCase().includes(q) || (p.description && p.description.toLowerCase().includes(q)) || (p.hsnSac && p.hsnSac.includes(q));
+                })
+                .map((p) => (
+                  <div
+                    key={p.id}
+                    onClick={() => addProductLine(p)}
+                    className="p-3 hover:bg-emerald-50/50 cursor-pointer flex items-center justify-between gap-3 transition-colors group"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 group-hover:text-emerald-800">{p.label}</div>
+                      {p.description && <div className="text-[11px] text-slate-500 truncate">{p.description}</div>}
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                        {p.hsnSac && <span>HSN/SAC: {p.hsnSac}</span>}
+                        <span>·</span>
+                        <span>Unit: {p.unit}</span>
+                        <span>·</span>
+                        <span>GST: {p.taxRatePct}%</span>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-mono font-bold text-slate-900">{money(p.ratePaise)}</div>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60 inline-block mt-1">Select</span>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -65,7 +65,7 @@ export default function Customer360() {
     );
   }
   if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  const { customer, kpis = {}, ageing, tabs = [] } = q.data;
+  const { customer = {} as any, kpis = {}, ageing, tabs = [] } = q.data || {};
   const contacts = detail.data?.contacts ?? [];
   const primary = contacts.find((c) => c.isPrimary) ?? contacts[0];
   const primaryPhone = primary?.phone ?? (detail.data as any)?.phone ?? (customer as any)?.phone ?? null;
@@ -155,7 +155,7 @@ export default function Customer360() {
         <StatTile label="Active orders" value={kpis.activeOrders ?? 0} />
         <StatTile label="Open quotations" value={kpis.openQuotes ?? 0} />
       </div>
-      <Tabs tabs={tabs.map((t) => ({ id: t, label: TAB_LABEL[t] ?? t }))} active={tab} onChange={(t) => setParams({ tab: t })} />
+      <Tabs tabs={(Array.isArray(tabs) ? tabs : []).map((t) => ({ id: t, label: TAB_LABEL[t] ?? t }))} active={tab} onChange={(t) => setParams({ tab: t })} />
       {tab === 'overview' && (
         <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
           <Timeline recordType="customer" recordId={customer.id} />

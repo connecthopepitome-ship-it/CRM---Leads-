@@ -85,6 +85,7 @@ export interface DocTotalsView {
   subTotal: Paise;
   discountTotal: Paise;
   taxable: Paise;
+  exemptTotal?: Paise;
   cgst: Paise;
   sgst: Paise;
   igst: Paise;
@@ -293,6 +294,142 @@ async function paymentBlock(d: DocInput): Promise<string> {
   `;
 }
 
+function buildHsnTaxSummaryTable(lines: DocLine[], intra: boolean, isUae: boolean, fmt: (p: number) => string, sym: string): string {
+  const groups = new Map<string, { hsn: string; ratePct: number; taxable: number; cgst: number; sgst: number; igst: number; totalTax: number }>();
+  for (const l of lines) {
+    if (l.kind === 'heading') continue;
+    const hsn = (l.hsnSac || '').trim() || '—';
+    const ratePct = l.taxRatePct || 0;
+    const key = `${hsn}_${ratePct}`;
+    const existing = groups.get(key) || { hsn, ratePct, taxable: 0, cgst: 0, sgst: 0, igst: 0, totalTax: 0 };
+    existing.taxable += (l.taxable || 0);
+    existing.cgst += (l.cgst || 0);
+    existing.sgst += (l.sgst || 0);
+    existing.igst += (l.igst || 0);
+    existing.totalTax += ((l.cgst || 0) + (l.sgst || 0) + (l.igst || 0));
+    groups.set(key, existing);
+  }
+  if (groups.size === 0) return '';
+  const rows = Array.from(groups.values());
+  const totTaxable = rows.reduce((s, r) => s + r.taxable, 0);
+  const totCgst = rows.reduce((s, r) => s + r.cgst, 0);
+  const totSgst = rows.reduce((s, r) => s + r.sgst, 0);
+  const totIgst = rows.reduce((s, r) => s + r.igst, 0);
+  const totTax = rows.reduce((s, r) => s + r.totalTax, 0);
+
+  if (isUae) {
+    return `
+      <div class="hsn-summary-wrap" style="margin-top: 14px; margin-bottom: 14px;">
+        <div style="font-size: 11px; font-weight: 700; color: #1E293B; margin-bottom: 6px;">VAT &amp; Tax Summary</div>
+        <table class="items-table" style="font-size: 10px;">
+          <thead>
+            <tr>
+              <th>Description / Code</th>
+              <th class="r">Taxable Value</th>
+              <th class="r">VAT Rate</th>
+              <th class="r">VAT Amount (${esc(sym)})</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td class="font-mono">${esc(r.hsn)}</td>
+                <td class="r font-mono">${fmt(r.taxable)}</td>
+                <td class="r font-mono">${r.ratePct}%</td>
+                <td class="r font-mono">${fmt(r.igst || (r.cgst + r.sgst))}</td>
+              </tr>
+            `).join('')}
+            <tr style="font-weight: 700; background: #F8FAFC;">
+              <td>Total</td>
+              <td class="r font-mono">${fmt(totTaxable)}</td>
+              <td></td>
+              <td class="r font-mono">${fmt(totTax)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (intra) {
+    return `
+      <div class="hsn-summary-wrap" style="margin-top: 14px; margin-bottom: 14px;">
+        <div style="font-size: 11px; font-weight: 700; color: #1E293B; margin-bottom: 6px;">Tax Summary (HSN / SAC Breakdown)</div>
+        <table class="items-table" style="font-size: 10px;">
+          <thead>
+            <tr>
+              <th style="vertical-align: middle;">HSN/SAC</th>
+              <th class="r" style="vertical-align: middle;">Taxable Value</th>
+              <th class="r">CGST Rate</th>
+              <th class="r">CGST Amount</th>
+              <th class="r">SGST Rate</th>
+              <th class="r">SGST Amount</th>
+              <th class="r" style="vertical-align: middle;">Total Tax (${esc(sym)})</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td class="font-mono">${esc(r.hsn)}</td>
+                <td class="r font-mono">${fmt(r.taxable)}</td>
+                <td class="r font-mono">${(r.ratePct / 2)}%</td>
+                <td class="r font-mono">${fmt(r.cgst)}</td>
+                <td class="r font-mono">${(r.ratePct / 2)}%</td>
+                <td class="r font-mono">${fmt(r.sgst)}</td>
+                <td class="r font-mono"><b>${fmt(r.totalTax)}</b></td>
+              </tr>
+            `).join('')}
+            <tr style="font-weight: 700; background: #F8FAFC;">
+              <td>Total</td>
+              <td class="r font-mono">${fmt(totTaxable)}</td>
+              <td></td>
+              <td class="r font-mono">${fmt(totCgst)}</td>
+              <td></td>
+              <td class="r font-mono">${fmt(totSgst)}</td>
+              <td class="r font-mono"><b>${fmt(totTax)}</b></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="hsn-summary-wrap" style="margin-top: 14px; margin-bottom: 14px;">
+      <div style="font-size: 11px; font-weight: 700; color: #1E293B; margin-bottom: 6px;">Tax Summary (HSN / SAC Breakdown)</div>
+      <table class="items-table" style="font-size: 10px;">
+        <thead>
+          <tr>
+            <th style="vertical-align: middle;">HSN/SAC</th>
+            <th class="r" style="vertical-align: middle;">Taxable Value</th>
+            <th class="r">IGST Rate</th>
+            <th class="r">IGST Amount</th>
+            <th class="r" style="vertical-align: middle;">Total Tax (${esc(sym)})</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              <td class="font-mono">${esc(r.hsn)}</td>
+              <td class="r font-mono">${fmt(r.taxable)}</td>
+              <td class="r font-mono">${r.ratePct}%</td>
+              <td class="r font-mono">${fmt(r.igst)}</td>
+              <td class="r font-mono"><b>${fmt(r.totalTax)}</b></td>
+            </tr>
+          `).join('')}
+          <tr style="font-weight: 700; background: #F8FAFC;">
+            <td>Total</td>
+            <td class="r font-mono">${fmt(totTaxable)}</td>
+            <td></td>
+            <td class="r font-mono">${fmt(totIgst)}</td>
+            <td class="r font-mono"><b>${fmt(totTax)}</b></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
 export async function renderDocumentHtml(d: DocInput): Promise<string> {
   const co = {
     ...DEFAULT_HOPEPITOME_COMPANY,
@@ -363,6 +500,7 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
     ['Subtotal', t.subTotal],
     t.discountTotal ? ['Total Discount Applied', -t.discountTotal, 'text-green'] : null,
     gst ? ['Net Taxable Value', t.taxable] : null,
+    t.exemptTotal ? ['Exempt / Nil / Non-GST', t.exemptTotal] : null,
     gst && isUae ? ['VAT (5%)', t.igst || (t.cgst || 0) + (t.sgst || 0)] : null,
     gst && !isUae && intra ? ['CGST (Central Tax)', t.cgst] : null,
     gst && !isUae && intra ? ['SGST (State Tax)', t.sgst] : null,
@@ -561,6 +699,8 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
         </table>
       </div>
 
+      ${gst ? buildHsnTaxSummaryTable(d.lines, intra, isUae, fmt, sym) : ''}
+
       <!-- 4. Summary & Commercial Totals -->
       <section class="summary-section">
         <div class="words-container">
@@ -570,14 +710,6 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
           </div>
 
           ${inrConversionHtml}
-
-          <div class="compliance-badge">
-            <span class="compliance-shield">🛡️</span>
-            <div>
-              <div class="compliance-title">HopEpitome Verified &amp; Digitally Authenticated</div>
-              <div class="compliance-sub">Electronic commercial documentation generated under legal compliance standards.</div>
-            </div>
-          </div>
         </div>
 
         <div class="totals-container">
@@ -641,7 +773,7 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
       <div class="signatory-box">
         <div class="signatory-for">For <b>${esc(co.legalName)}</b></div>
         <div class="signatory-seal-box">
-          <div class="digital-seal">HopEpitome · DIGITAL SIGNATURE</div>
+          <div style="height: 38px;"></div>
         </div>
         <div class="signatory-line">${esc(co.signatory ?? 'Authorised Signatory')}</div>
       </div>
@@ -649,11 +781,11 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
 
     <!-- 8. Document Footer -->
     <footer class="doc-footer">
-      <div>We build digital systems for businesses and distinctive professional identities for people.</div>
+      <div>${esc(co.tagline || 'We build digital systems for businesses and distinctive professional identities for people.')}</div>
       <div class="footer-links">
         <span><b>${esc(co.website ?? 'hopepitome.com')}</b></span> · 
         <span>${esc(co.email ?? 'service@hopepitome.com')}</span> · 
-        <span>Bangalore, Karnataka, India</span>
+        <span>${esc(co.address ? co.address.split(',').slice(-2).join(', ').trim() : 'Bangalore, Karnataka, India')}</span>
         ${d.poweredBy ? ' · <i>Powered by SaleSphere</i>' : ''}
       </div>
     </footer>

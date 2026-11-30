@@ -9,17 +9,18 @@ import {
   computeDocument,
 } from '../src/index.js';
 
+const compRegisteredKA = {
+  country: 'IN',
+  stateCode: '29',
+  taxRegistered: true,
+  taxRegime: 'IN_GST' as const,
+  gstin: '29AABCU9603R1ZM',
+  lutNumber: 'AD290324001234F',
+  lutValidFrom: '2026-04-01',
+  lutValidTo: '2027-03-31',
+};
+
 describe('Tax Determination Engine (Section C & Verification Scenarios)', () => {
-  const compRegisteredKA = {
-    country: 'IN',
-    stateCode: '29',
-    taxRegistered: true,
-    taxRegime: 'IN_GST' as const,
-    gstin: '29AABCU9603R1ZM',
-    lutNumber: 'AD290324001234F',
-    lutValidFrom: '2026-04-01',
-    lutValidTo: '2027-03-31',
-  };
 
   const compUnregistered = {
     country: 'IN',
@@ -225,5 +226,164 @@ describe('Multi-Currency & Formatting Engine (Section D)', () => {
     expect(validateTrn('100123456700003')).toBe(true);
     expect(validateTrn('12345')).toBe(false);
     expect(validateTrn('ABC123456700003')).toBe(false);
+  });
+
+  it('Verifies User Scenario: Unregistered Kerala customer (inter-state) with taxable, exempt and heading lines', () => {
+    const taxDet = determineTax({
+      company: compRegisteredKA,
+      customer: { country: 'IN', stateCode: '32', taxStatus: 'unregistered' },
+      placeOfSupplyOverride: '32',
+      docKind: 'quotation',
+    });
+    expect(taxDet.treatment).toBe('inter_state');
+
+    const lines = [
+      // Line 1: 2 Job × ₹15,000 = ₹30,000, 10% disc = ₹27,000 taxable @ 18%
+      {
+        kind: 'item' as const,
+        description: 'Website redesign – 5 pages',
+        qty: 2,
+        unit: 'Job',
+        rate: 1500000,
+        discountPct: 10,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 18,
+        hsnSac: '998314',
+      },
+      // Line 2: 1 Hour × ₹2,000 = ₹2,000, Exempt
+      {
+        kind: 'item' as const,
+        description: 'On-site staff training',
+        qty: 1,
+        unit: 'Hour',
+        rate: 200000,
+        discountPct: null,
+        taxCategory: 'exempt' as const,
+        taxRatePct: 0,
+        hsnSac: null,
+      },
+      // Section Heading
+      {
+        kind: 'heading' as const,
+        description: 'Phase 2 – Integrations',
+        qty: 0,
+        unit: '',
+        rate: 0,
+        discountPct: null,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 0,
+        hsnSac: null,
+      },
+      // Line 3: 1 Pack × ₹8,000 = ₹8,000 taxable @ 18%
+      {
+        kind: 'item' as const,
+        description: 'Custom Integration Pack',
+        qty: 1,
+        unit: 'Pack',
+        rate: 800000,
+        discountPct: null,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 18,
+        hsnSac: '998314',
+      },
+    ];
+
+    const doc = computeDocument(lines, {
+      treatment: taxDet.treatment,
+      gst: true,
+      intraState: false,
+      currency: 'INR',
+      baseCurrency: 'INR',
+      exchangeRate: 1,
+    });
+
+    // Net Taxable: ₹27,000 + ₹8,000 = ₹35,000 (3,500,000 paise)
+    expect(doc.totals.taxable).toBe(3500000);
+    // IGST (18%): 18% of ₹35,000 = ₹6,300 (630,000 paise)
+    expect(doc.totals.igst).toBe(630000);
+    expect(doc.totals.cgst).toBe(0);
+    expect(doc.totals.sgst).toBe(0);
+    // Exempt: ₹2,000 (200,000 paise)
+    expect(doc.totals.exemptTotal).toBe(200000);
+    // Grand Total: ₹35,000 + ₹6,300 + ₹2,000 = ₹43,300 (4,330,000 paise)
+    expect(doc.totals.grandTotal).toBe(4330000);
+  });
+
+  it('Verifies User Scenario: Karnataka customer (intra-state) with taxable, exempt and heading lines', () => {
+    const taxDet = determineTax({
+      company: compRegisteredKA,
+      customer: { country: 'IN', stateCode: '29', taxStatus: 'registered', gstin: '29AABCU9603R1ZM' },
+      placeOfSupplyOverride: '29',
+      docKind: 'quotation',
+    });
+    expect(taxDet.treatment).toBe('intra_state');
+
+    const lines = [
+      {
+        kind: 'item' as const,
+        description: 'Website redesign – 5 pages',
+        qty: 2,
+        unit: 'Job',
+        rate: 1500000,
+        discountPct: 10,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 18,
+        hsnSac: '998314',
+      },
+      {
+        kind: 'item' as const,
+        description: 'On-site staff training',
+        qty: 1,
+        unit: 'Hour',
+        rate: 200000,
+        discountPct: null,
+        taxCategory: 'exempt' as const,
+        taxRatePct: 0,
+        hsnSac: null,
+      },
+      {
+        kind: 'heading' as const,
+        description: 'Phase 2 – Integrations',
+        qty: 0,
+        unit: '',
+        rate: 0,
+        discountPct: null,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 0,
+        hsnSac: null,
+      },
+      {
+        kind: 'item' as const,
+        description: 'Custom Integration Pack',
+        qty: 1,
+        unit: 'Pack',
+        rate: 800000,
+        discountPct: null,
+        taxCategory: 'taxable' as const,
+        taxRatePct: 18,
+        hsnSac: '998314',
+      },
+    ];
+
+    const doc = computeDocument(lines, {
+      treatment: taxDet.treatment,
+      gst: true,
+      intraState: true,
+      currency: 'INR',
+      baseCurrency: 'INR',
+      exchangeRate: 1,
+    });
+
+    // Net Taxable: ₹35,000 (3,500,000 paise)
+    expect(doc.totals.taxable).toBe(3500000);
+    // CGST (9%): ₹3,150 (315,000 paise)
+    expect(doc.totals.cgst).toBe(315000);
+    // SGST (9%): ₹3,150 (315,000 paise)
+    expect(doc.totals.sgst).toBe(315000);
+    expect(doc.totals.igst).toBe(0);
+    // Exempt: ₹2,000 (200,000 paise)
+    expect(doc.totals.exemptTotal).toBe(200000);
+    // Grand Total: ₹35,000 + ₹3,150 + ₹3,150 + ₹2,000 = ₹43,300 (4,330,000 paise)
+    expect(doc.totals.grandTotal).toBe(4330000);
   });
 });

@@ -239,7 +239,7 @@ export default function Customers() {
           className="rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3 py-1.5 text-xs font-medium text-[#202820] cursor-pointer"
         >
           <option value="">All Groups</option>
-          {(customerGroups.data ?? []).map((g) => (
+          {(Array.isArray(customerGroups.data) ? customerGroups.data : []).map((g) => (
             <option key={g.id} value={g.id}>{g.label}</option>
           ))}
         </select>
@@ -249,7 +249,7 @@ export default function Customers() {
           className="rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3 py-1.5 text-xs font-medium text-[#202820] cursor-pointer"
         >
           <option value="">All Territories</option>
-          {(territories.data ?? []).map((t) => (
+          {(Array.isArray(territories.data) ? territories.data : []).map((t) => (
             <option key={t.id} value={t.id}>{t.label}</option>
           ))}
         </select>
@@ -259,7 +259,7 @@ export default function Customers() {
           className="rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3 py-1.5 text-xs font-medium text-[#202820] cursor-pointer"
         >
           <option value="">All Tags</option>
-          {(tagsOpts.data ?? []).map((t) => (
+          {(Array.isArray(tagsOpts.data) ? tagsOpts.data : []).map((t) => (
             <option key={t.id} value={t.label}>{t.label}</option>
           ))}
         </select>

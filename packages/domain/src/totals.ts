@@ -45,6 +45,7 @@ export interface DocTotals {
   subTotal: number;
   discountTotal: number;
   taxable: number;
+  exemptTotal: number;
   cgst: number;
   sgst: number;
   igst: number;
@@ -58,6 +59,7 @@ export interface DocTotals {
   // Base currency equivalents for reports & foreign documents (Section D.2, D.4)
   baseCurrency?: string;
   baseTaxable?: number;
+  baseExemptTotal?: number;
   baseCgst?: number;
   baseSgst?: number;
   baseIgst?: number;
@@ -130,13 +132,25 @@ export function computeDocument(lines: LineInput[], ctx: DocContext): { lines: L
   const results = lines.map((l) => computeLine(l, ctx));
   const sum = (k: keyof LineResult) => results.reduce((a, r) => a + r[k], 0);
 
-  const taxable = sum('taxable');
+  let taxable = 0;
+  let exemptTotal = 0;
+  lines.forEach((l, i) => {
+    const r = results[i];
+    if (!r || l.kind === 'heading') return;
+    const cat = l.taxCategory || 'taxable';
+    if (cat === 'exempt' || cat === 'nil_rated' || cat === 'non_gst' || cat === 'zero_rated') {
+      exemptTotal += r.taxable;
+    } else {
+      taxable += r.taxable;
+    }
+  });
+
   const cgst = sum('cgst');
   const sgst = sum('sgst');
   const igst = sum('igst');
   const vat = sum('vat');
   const taxTotal = cgst + sgst + igst + vat;
-  const before = taxable + taxTotal;
+  const before = taxable + exemptTotal + taxTotal;
 
   // Round-off to nearest integer subunit (only if enabled)
   const roundOff = ctx.roundOff ? roundHalfUp(before / 100) * 100 - before : 0;
@@ -147,6 +161,8 @@ export function computeDocument(lines: LineInput[], ctx: DocContext): { lines: L
   lines.forEach((l, i) => {
     const r = results[i];
     if (!r || l.kind === 'heading' || !hasTax) return;
+    const cat = l.taxCategory || 'taxable';
+    if (cat === 'exempt' || cat === 'nil_rated' || cat === 'non_gst' || cat === 'zero_rated') return;
     const rate = l.taxRatePct || 0;
     const e = byRate.get(rate) ?? { ratePct: rate, taxable: 0, cgst: 0, sgst: 0, igst: 0, vat: 0 };
     e.taxable += r.taxable;
@@ -170,6 +186,7 @@ export function computeDocument(lines: LineInput[], ctx: DocContext): { lines: L
     subTotal: sum('gross'),
     discountTotal: sum('discount'),
     taxable,
+    exemptTotal,
     cgst,
     sgst,
     igst,
@@ -184,6 +201,7 @@ export function computeDocument(lines: LineInput[], ctx: DocContext): { lines: L
       ? {
           baseCurrency,
           baseTaxable: toBase(taxable),
+          baseExemptTotal: toBase(exemptTotal),
           baseCgst: toBase(cgst),
           baseSgst: toBase(sgst),
           baseIgst: toBase(igst),

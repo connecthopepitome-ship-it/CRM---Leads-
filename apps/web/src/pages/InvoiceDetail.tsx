@@ -453,8 +453,20 @@ export default function InvoiceDetail() {
                 {/* Mobile Line Item Cards (Visible on < md) */}
                 <div className="space-y-3 md:hidden">
                   {lines.map((l, idx) => {
-                    const lRate = l.rate ?? (l.amount && l.qty ? l.amount / l.qty : (grandTotal ? Math.round(grandTotal / 1.18 / l.qty) : 0));
-                    const lAmount = l.amount ?? l.total ?? (grandTotal ? Math.round(grandTotal / 1.18) : 0);
+                    if (l.kind === 'heading') {
+                      return (
+                        <div
+                          key={l.id ?? idx}
+                          className="rounded-xl bg-[#E8EFE5] border border-[#CFE5CB] px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#1E3A2B]"
+                        >
+                          {l.description || 'Section Heading'}
+                        </div>
+                      );
+                    }
+                    const qtyVal = Number(l.qty) || 0;
+                    const lRate = l.rate != null ? Number(l.rate) : (l.amount && qtyVal ? Math.round(l.amount / qtyVal) : 0);
+                    const lAmount = Number(l.amount ?? l.total ?? 0);
+                    const taxLabel = l.taxCategory === 'exempt' ? 'Exempt' : (l.taxCategory === 'nil_rated' ? 'Nil Rated' : `GST ${l.taxRatePct ?? 18}%`);
 
                     return (
                       <div
@@ -463,23 +475,36 @@ export default function InvoiceDetail() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="font-bold text-[#202820] text-sm">
-                            {l.description}
+                            {l.description || '—'}
                           </span>
                           <span className="rounded-full bg-[#E3EFDF] border border-[#CFE5CB] px-2 py-0.5 text-[10px] font-bold text-[#233D2D] shrink-0">
-                            GST {l.taxRatePct ?? 18}%
+                            {taxLabel}
                           </span>
                         </div>
+
+                        {l.hsnSac && (
+                          <div className="text-[11px] text-[#778477] font-mono">
+                            HSN/SAC: {l.hsnSac}
+                          </div>
+                        )}
 
                         <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#DCE7D9]/60 text-[#778477]">
                           <div>
                             <span className="block text-[10px] uppercase font-bold">Qty:</span>
-                            <span className="font-semibold text-[#202820]">{l.qty} {l.unit ?? 'Nos'}</span>
+                            <span className="font-semibold text-[#202820]">{qtyVal} {l.unit ?? 'Nos'}</span>
                           </div>
                           <div>
                             <span className="block text-[10px] uppercase font-bold">Rate:</span>
                             <span className="font-mono font-semibold text-[#202820]">{money(lRate)}</span>
                           </div>
                         </div>
+
+                        {l.discountPct ? (
+                          <div className="flex items-center justify-between text-xs text-emerald-700">
+                            <span>Discount:</span>
+                            <span>{l.discountPct}%</span>
+                          </div>
+                        ) : null}
 
                         <div className="flex items-center justify-between pt-1 border-t border-[#DCE7D9]/60 font-bold">
                           <span className="text-[#778477]">Line Total:</span>
@@ -491,17 +516,49 @@ export default function InvoiceDetail() {
                 </div>
 
                 {/* Desktop Table (Visible on >= md) */}
-                <div className="hidden md:block">
-                  <Table
-                    rows={lines}
-                    columns={[
-                      { key: 'description', label: 'Item / Description' },
-                      { key: 'qty', label: 'Qty', align: 'right', render: (l) => `${l.qty} ${l.unit ?? ''}` },
-                      { key: 'rate', label: 'Rate', align: 'right', render: (l) => money(l.rate ?? (l.amount ? l.amount / l.qty : (grandTotal ? Math.round(grandTotal / 1.18 / l.qty) : 0))) },
-                      { key: 'taxRatePct', label: 'GST', align: 'right', render: (l) => `${l.taxRatePct ?? 18}%` },
-                      { key: 'amount', label: 'Amount', align: 'right', render: (l) => money(l.amount ?? l.total ?? (grandTotal ? Math.round(grandTotal / 1.18) : 0)) },
-                    ]}
-                  />
+                <div className="hidden md:block w-full max-w-full min-w-0 overflow-x-auto rounded-2xl border border-white/80 bg-white/75 backdrop-blur-md shadow-xs">
+                  <table className="w-full text-sm min-w-[500px]">
+                    <thead className="bg-[#F5F9F2]/75 backdrop-blur-xs text-left text-xs font-semibold uppercase tracking-wider text-[#778477] border-b border-[#DCE7D9]/70">
+                      <tr>
+                        <th className="px-4 py-3">Item / Description</th>
+                        <th className="px-4 py-3">HSN/SAC</th>
+                        <th className="px-4 py-3 text-right">Qty</th>
+                        <th className="px-4 py-3 text-right">Rate</th>
+                        <th className="px-4 py-3 text-right">Disc.</th>
+                        <th className="px-4 py-3 text-right">GST</th>
+                        <th className="px-4 py-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#DCE7D9]/50">
+                      {lines.map((l, idx) => {
+                        if (l.kind === 'heading') {
+                          return (
+                            <tr key={l.id ?? idx} className="bg-[#E8EFE5]/70">
+                              <td colSpan={7} className="px-4 py-2.5 font-bold text-xs uppercase tracking-wider text-[#1E3A2B]">
+                                {l.description || 'Section Heading'}
+                              </td>
+                            </tr>
+                          );
+                        }
+                        const qtyVal = Number(l.qty) || 0;
+                        const rateVal = l.rate != null ? Number(l.rate) : (l.amount && qtyVal ? Math.round(l.amount / qtyVal) : 0);
+                        const discVal = l.discountPct ? `${l.discountPct}%` : '—';
+                        const taxVal = l.taxCategory === 'exempt' ? 'Exempt' : (l.taxCategory === 'nil_rated' ? 'Nil' : `${l.taxRatePct ?? 18}%`);
+                        const amtVal = Number(l.amount ?? l.total ?? 0);
+                        return (
+                          <tr key={l.id ?? idx} className="glass-table-row">
+                            <td className="px-4 py-3 font-medium text-[#202820]">{l.description || '—'}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-[#778477]">{l.hsnSac || '—'}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{qtyVal} {l.unit ?? 'Nos'}</td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums">{money(rateVal)}</td>
+                            <td className="px-4 py-3 text-right text-xs tabular-nums text-slate-500">{discVal}</td>
+                            <td className="px-4 py-3 text-right tabular-nums text-xs font-semibold">{taxVal}</td>
+                            <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-[#202820]">{money(amtVal)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </>
             )}
@@ -520,9 +577,16 @@ export default function InvoiceDetail() {
           <Card title="Invoice Summary">
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between text-[#778477]">
-                <span>Taxable Subtotal</span>
-                <span className="font-mono font-semibold text-[#202820]">{money(subTotal)}</span>
+                <span>Net Taxable Value</span>
+                <span className="font-mono font-semibold text-[#202820]">{money(taxable || subTotal)}</span>
               </div>
+
+              {((i.totals as any)?.exemptTotal || 0) > 0 && (
+                <div className="flex items-center justify-between text-[#778477]">
+                  <span>Exempt / Nil / Non-GST</span>
+                  <span className="font-mono font-medium text-[#202820]">{money((i.totals as any).exemptTotal)}</span>
+                </div>
+              )}
 
               {discountTotal > 0 && (
                 <div className="flex items-center justify-between text-[#3D7952]">

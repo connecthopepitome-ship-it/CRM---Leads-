@@ -359,14 +359,31 @@ function calculateLinesAndTotals(
     exportOption?: 'lut' | 'igst';
   } = {}
 ) {
-  const company = taxOpts.company || {
-    stateCode: companyState,
-    taxRegistered: gstRegistered,
-    taxRegime: 'IN_GST',
+  const rawComp = taxOpts.company || {};
+  const isCompRegistered = rawComp.taxRegistered !== undefined
+    ? (rawComp.taxRegistered === true || rawComp.taxRegistered === 'yes')
+    : (gstRegistered !== false && gstRegistered !== 'no');
+
+  const company = {
+    country: rawComp.country || 'IN',
+    stateCode: rawComp.stateCode || companyState || '29',
+    taxRegistered: isCompRegistered,
+    taxRegime: rawComp.taxRegime || (rawComp.country === 'AE' ? 'AE_VAT' : 'IN_GST'),
+    lutNumber: rawComp.lutNumber,
+    lutValidFrom: rawComp.lutValidFrom,
+    lutValidTo: rawComp.lutValidTo,
   };
-  const customer = taxOpts.customer || {
-    stateCode: placeOfSupply,
-    country: placeOfSupply === '96' ? 'AE' : 'IN',
+
+  const rawCust = taxOpts.customer || {};
+  const custCountry = rawCust.country || (placeOfSupply === '96' ? 'AE' : 'IN');
+  const custState = rawCust.stateCode || (custCountry === 'IN' ? placeOfSupply : null);
+  const customer = {
+    country: custCountry,
+    stateCode: custState,
+    taxStatus: rawCust.taxStatus,
+    gstin: rawCust.gstin || rawCust.taxId,
+    taxId: rawCust.taxId,
+    currency: rawCust.currency,
   };
 
   const taxDet = determineTax({
@@ -381,19 +398,21 @@ function calculateLinesAndTotals(
   const exchangeRate = Number(taxOpts.exchangeRate) || 1;
   const baseCurrency = taxOpts.baseCurrency || company.currency || 'INR';
 
+  const mappedInputs = (submittedLines || []).map((l: any) => ({
+    kind: (l.kind as 'item' | 'heading') || 'item',
+    productId: l.productId || null,
+    description: l.description || '',
+    qty: l.kind === 'heading' ? 0 : (Number(l.qty) || 0),
+    unit: l.unit || 'Nos',
+    rate: l.kind === 'heading' ? 0 : (Number(l.rate) || 0),
+    discountPct: l.discountPct != null && l.discountPct !== '' ? Number(l.discountPct) : null,
+    taxRatePct: l.kind === 'heading' ? 0 : (l.taxRatePct !== undefined && l.taxRatePct !== '' ? Number(l.taxRatePct) : 18),
+    taxCategory: l.taxCategory || 'taxable',
+    hsnSac: l.hsnSac || null,
+  }));
+
   const docTotals = computeDocument(
-    (submittedLines || []).map((l: any, i: number) => ({
-      kind: l.kind || 'item',
-      productId: l.productId || null,
-      description: l.description || '',
-      qty: Number(l.qty) || 0,
-      unit: l.unit || 'Nos',
-      rate: Number(l.rate) || 0,
-      discountPct: l.discountPct ? Number(l.discountPct) : null,
-      taxRatePct: l.taxRatePct !== undefined ? Number(l.taxRatePct) : 18,
-      taxCategory: l.taxCategory || 'taxable',
-      hsnSac: l.hsnSac || null,
-    })),
+    mappedInputs,
     {
       treatment: taxDet.treatment,
       gst: !['bill_of_supply', 'none'].includes(taxDet.treatment),
@@ -406,13 +425,34 @@ function calculateLinesAndTotals(
     }
   );
 
-  const processedLines = docTotals.lines.map((l: any, i: number) => ({
-    id: (submittedLines[i] as any)?.id || `ln-${Date.now()}-${i}`,
-    ...l,
-    amount: l.taxable,
-    invoicedQty: (submittedLines[i] as any)?.invoicedQty || 0,
-    pendingQty: (submittedLines[i] as any)?.pendingQty !== undefined ? (submittedLines[i] as any).pendingQty : l.qty,
-  }));
+  const processedLines = (submittedLines || []).map((sub: any, i: number) => {
+    const l = docTotals.lines[i] || { gross: 0, discount: 0, taxable: 0, cgst: 0, sgst: 0, igst: 0, vat: 0, total: 0 };
+    const isHeading = sub?.kind === 'heading';
+    return {
+      id: sub?.id || `ln-${Date.now()}-${i}`,
+      kind: isHeading ? 'heading' : 'item',
+      productId: sub?.productId || null,
+      description: sub?.description || '',
+      qty: isHeading ? 0 : (Number(sub?.qty) || 0),
+      unit: sub?.unit || 'Nos',
+      rate: isHeading ? 0 : (Number(sub?.rate) || 0),
+      discountPct: sub?.discountPct != null && sub?.discountPct !== '' ? Number(sub?.discountPct) : null,
+      taxCategory: sub?.taxCategory || 'taxable',
+      taxRatePct: isHeading ? 0 : (sub?.taxRatePct !== undefined && sub?.taxRatePct !== '' ? Number(sub?.taxRatePct) : 18),
+      hsnSac: sub?.hsnSac || null,
+      gross: l.gross,
+      discount: l.discount,
+      taxable: l.taxable,
+      amount: l.taxable,
+      cgst: l.cgst,
+      sgst: l.sgst,
+      igst: l.igst,
+      vat: l.vat,
+      total: l.total,
+      invoicedQty: sub?.invoicedQty || 0,
+      pendingQty: sub?.pendingQty !== undefined ? sub.pendingQty : (isHeading ? 0 : (Number(sub?.qty) || 0)),
+    };
+  });
 
   return {
     treatment: taxDet.treatment,
@@ -437,6 +477,22 @@ async function getCompanySettings(db?: D1DatabaseLike): Promise<any> {
       console.error('Failed to load company settings from D1', e);
     }
   }
+
+  // Ensure default configuration for company in Karnataka, India
+  if (!company.country) company.country = 'IN';
+  if (!company.stateCode) company.stateCode = '29';
+  if (!company.currency) company.currency = company.country === 'AE' ? 'AED' : 'INR';
+  if (!company.taxRegime || company.taxRegime === 'NONE') {
+    company.taxRegime = company.country === 'AE' ? 'AE_VAT' : 'IN_GST';
+  }
+  if (company.taxRegistered === undefined || company.taxRegistered === null || company.taxRegistered === 'yes' || company.taxRegistered === true || company.gstRegistered === true) {
+    company.taxRegistered = true;
+    company.gstRegistered = true;
+  }
+  if (!company.gstin && company.country === 'IN') {
+    company.gstin = '29ABCDE1234F1ZW';
+  }
+
   return company;
 }
 
@@ -2018,7 +2074,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const totalSales = custInvoices.filter((i) => i.status !== 'cancelled').reduce((sum, inv) => sum + (inv.totals?.grandTotal || inv.grand_total || 0), 0);
       const totalReceived = custPayments.filter((p) => p.status === 'active').reduce((sum, pay) => sum + (pay.amount || 0), 0);
       const totalOutstanding = custInvoices.filter((i) => i.status !== 'cancelled').reduce((sum, inv) => sum + (inv.balanceDue ?? inv.balance_due ?? 0), 0);
-      const overdue = custInvoices.filter((i) => i.status !== 'cancelled' && (i.status === 'overdue' || (i.dueDate && new Date(i.dueDate) < new Date() && (inv.balanceDue ?? inv.balance_due ?? 0) > 0))).reduce((sum, i) => sum + (i.balanceDue ?? i.balance_due ?? 0), 0);
+      const overdue = custInvoices.filter((i) => i.status !== 'cancelled' && (i.status === 'overdue' || (i.dueDate && new Date(i.dueDate) < new Date() && (i.balanceDue ?? i.balance_due ?? 0) > 0))).reduce((sum, i) => sum + (i.balanceDue ?? i.balance_due ?? 0), 0);
 
       // Advance = sum of unallocated amounts on ACTIVE payments + customer credits from credit notes on paid invoices
       const paymentAdvance = (custPayments || []).filter((p: any) => p.status === 'active').reduce((sum: number, p: any) => sum + Number(p.advance || 0), 0);
@@ -2551,8 +2607,22 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const nextOrdNum = await getNextDocNumber(db, 'orders', 'number', 'SO/26-27/');
     const newOrdId = 'ord-' + Date.now();
 
-    // Ensure line amounts are computed and populated
-    const computed = calculateLinesAndTotals(qt.lines, '29');
+    const company = await getCompanySettings(db);
+    const qPlaceOfSupply = (qt as any).placeOfSupply || (qt as any).place_of_supply || '29';
+    const computed = calculateLinesAndTotals(
+      qt.lines,
+      qPlaceOfSupply,
+      company.stateCode || '29',
+      company.taxRegistered ?? true,
+      0,
+      {
+        company,
+        currency: docCurrency,
+        exchangeRate,
+        baseCurrency: company.currency || 'INR',
+        docType: 'order',
+      }
+    );
     const processedLines = computed.lines.map((l: any) => ({
       ...l,
       amount: l.taxable ?? l.amount ?? (l.qty * l.rate),
@@ -2573,11 +2643,12 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       status: 'confirmed',
       date: new Date().toISOString().slice(0, 10),
       expectedDelivery: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-      totals: qt.totals,
+      totals: computed.totals,
       lines: processedLines,
+      placeOfSupply: qPlaceOfSupply,
       currency: docCurrency,
       exchangeRate,
-      baseGrandTotal,
+      baseGrandTotal: computed.baseTotals?.grandTotal ?? Math.round(computed.totals.grandTotal * exchangeRate),
       invoices: [],
       version: 1,
     };
@@ -2597,7 +2668,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           newOrd.date,
           newOrd.expectedDelivery,
           newOrd.totals?.grandTotal || 0,
-          JSON.stringify({ lines: newOrd.lines, totals: newOrd.totals, invoices: newOrd.invoices, currency: docCurrency, exchangeRate }),
+          JSON.stringify({ lines: newOrd.lines, totals: newOrd.totals, invoices: newOrd.invoices, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate }),
           new Date().toISOString(),
           new Date().toISOString(),
           1,
@@ -2704,18 +2775,32 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
     const nextInvNum = await getNextDocNumber(db, 'invoices', 'number', 'INV/26-27/');
     const newInvId = 'inv-' + Date.now();
-    const grandTotal = qt.totals?.grandTotal || 0;
 
-    // Ensure line amounts are computed
-    const computed = calculateLinesAndTotals(qt.lines, '29');
+    const company = await getCompanySettings(db);
+    const qPlaceOfSupply = (qt as any).placeOfSupply || (qt as any).place_of_supply || '29';
+    const computed = calculateLinesAndTotals(
+      qt.lines,
+      qPlaceOfSupply,
+      company.stateCode || '29',
+      company.taxRegistered ?? true,
+      0,
+      {
+        company,
+        currency: docCurrency,
+        exchangeRate,
+        baseCurrency: company.currency || 'INR',
+        docType: 'tax_invoice',
+      }
+    );
     const processedLines = computed.lines.map((l: any) => ({
       ...l,
       amount: l.taxable ?? l.amount ?? (l.qty * l.rate),
     }));
 
+    const grandTotal = computed.totals?.grandTotal || 0;
     const docCurrency = qt.currency || 'INR';
     const exchangeRate = Number(qt.exchangeRate) || 1;
-    const baseGrandTotal = Number(qt.baseGrandTotal) || Number(grandTotal * exchangeRate);
+    const baseGrandTotal = computed.baseTotals?.grandTotal ?? Math.round(grandTotal * exchangeRate);
     const invType = qt.title ? (qt.treatment === 'export_lut' || qt.treatment === 'export_igst' ? 'export_invoice' : (qt.treatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice')) : 'tax_invoice';
 
     const newInv = {
@@ -2732,8 +2817,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       paid: 0,
       credited: 0,
       balanceDue: grandTotal,
-      totals: qt.totals,
+      totals: computed.totals,
       lines: processedLines,
+      placeOfSupply: qPlaceOfSupply,
       currency: docCurrency,
       exchangeRate,
       baseGrandTotal,
@@ -2762,7 +2848,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           0,
           0,
           grandTotal,
-          JSON.stringify({ lines: newInv.lines, totals: newInv.totals, quoteId: qid, quoteNumber: qt.displayNumber, currency: docCurrency, exchangeRate, treatment: qt.treatment, title: qt.title }),
+          JSON.stringify({ lines: newInv.lines, totals: newInv.totals, quoteId: qid, quoteNumber: qt.displayNumber, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate, treatment: computed.treatment, title: computed.title }),
           new Date().toISOString(),
           new Date().toISOString(),
           1,
@@ -2874,6 +2960,139 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const memQt = memoryStore.quotes.find((q) => q.id === qid);
       if (!memQt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
       return jsonRes(memQt);
+    }
+
+    if (method === 'PATCH' || method === 'PUT') {
+      const body = (await request.json().catch(() => ({}))) as any;
+      let existingQt: any = null;
+      if (db) {
+        try {
+          const { results } = await db.prepare('SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL').bind(qid).all();
+          existingQt = results?.[0];
+        } catch (e) {}
+      }
+      if (!existingQt) existingQt = memoryStore.quotes.find((q) => q.id === qid);
+      if (!existingQt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
+
+      const existingData = existingQt.data_json ? (typeof existingQt.data_json === 'string' ? JSON.parse(existingQt.data_json) : existingQt.data_json) : {};
+
+      const pType = body.partyType || existingQt.party_type || existingQt.partyType || 'customer';
+      const pId = body.partyId || existingQt.party_id || existingQt.partyId;
+      const resolvedPartyName = body.partyName || existingQt.party_name || existingQt.partyName || 'Customer';
+
+      const company = await getCompanySettings(db);
+      let customerCust: any = null;
+      let custStateCode: string | null = null;
+      if (pType === 'customer' && pId && db) {
+        try {
+          const { results } = await db.prepare('SELECT display_name, legal_name, country, currency, tax_status, tax_id, state, gstin FROM customers WHERE id = ?').bind(pId).all();
+          customerCust = results?.[0];
+          if (customerCust?.gstin && /^\d{2}/.test(customerCust.gstin)) custStateCode = customerCust.gstin.slice(0, 2);
+        } catch (e) {}
+      }
+
+      const posResult = determinePlaceOfSupply(
+        { country: company.country || 'IN', stateCode: company.stateCode || '29' },
+        { country: customerCust?.country || 'IN', stateCode: custStateCode },
+        body.placeOfSupply || existingQt.place_of_supply || existingData.placeOfSupply
+      );
+      const placeOfSupply = posResult.code;
+      const docCurrency = body.currency || existingQt.currency || existingData.currency || company.currency || 'INR';
+      const exchangeRate = Number(body.exchangeRate ?? existingQt.exchange_rate ?? existingData.exchangeRate ?? 1);
+      const baseCurrency = company.baseCurrency || company.currency || 'INR';
+
+      const rawLines = body.lines !== undefined ? body.lines : (existingData.lines || existingQt.lines || []);
+      const computed = calculateLinesAndTotals(
+        rawLines,
+        placeOfSupply,
+        company.stateCode || '29',
+        company.taxRegistered ?? true,
+        Number(body.overallDiscountPct ?? existingData.overallDiscountPct ?? 0),
+        {
+          company,
+          customer: customerCust ? {
+            country: customerCust.country,
+            stateCode: custStateCode,
+            taxStatus: customerCust.tax_status,
+            taxId: customerCust.tax_id || customerCust.gstin,
+            currency: customerCust.currency,
+          } : undefined,
+          currency: docCurrency,
+          exchangeRate,
+          baseCurrency,
+          docType: 'quotation',
+          exportOption: body.exportOption || (company.lutNumber ? 'lut' : 'igst'),
+        }
+      );
+
+      const baseGrandTotal = computed.baseTotals?.grandTotal ?? Math.round(computed.totals.grandTotal * exchangeRate);
+      const nextVersion = (Number(existingQt.version) || 1) + 1;
+
+      const updatedDataJson = {
+        ...existingData,
+        lines: computed.lines,
+        totals: computed.totals,
+        baseTotals: computed.baseTotals,
+        placeOfSupply,
+        currency: docCurrency,
+        exchangeRate,
+        overallDiscountPct: Number(body.overallDiscountPct ?? existingData.overallDiscountPct ?? 0),
+        termsText: body.termsText !== undefined ? body.termsText : existingData.termsText,
+        notes: body.notes !== undefined ? body.notes : existingData.notes,
+        treatment: computed.treatment,
+        title: computed.title,
+        lutText: computed.lutText,
+      };
+
+      if (db) {
+        try {
+          await db.prepare(`
+            UPDATE quotes
+            SET grand_total = ?, sub_total = ?, taxable = ?, cgst = ?, sgst = ?, igst = ?,
+                data_json = ?, updated_at = ?, version = ?, currency = ?, exchange_rate = ?, base_grand_total = ?,
+                place_of_supply = ?
+            WHERE id = ?
+          `).bind(
+            computed.totals.grandTotal,
+            computed.totals.subTotal,
+            computed.totals.taxable,
+            computed.totals.cgst,
+            computed.totals.sgst,
+            computed.totals.igst,
+            JSON.stringify(updatedDataJson),
+            new Date().toISOString(),
+            nextVersion,
+            docCurrency,
+            exchangeRate,
+            baseGrandTotal,
+            placeOfSupply,
+            qid
+          ).run();
+        } catch (e) {
+          console.error('Failed to update quote in D1:', e);
+        }
+      }
+
+      const updatedQt = {
+        ...existingQt,
+        totals: computed.totals,
+        baseTotals: computed.baseTotals,
+        lines: computed.lines,
+        placeOfSupply,
+        currency: docCurrency,
+        exchangeRate,
+        baseGrandTotal,
+        version: nextVersion,
+        data_json: updatedDataJson,
+        title: computed.title,
+        treatment: computed.treatment,
+        lutText: computed.lutText,
+      };
+
+      const memIdx = memoryStore.quotes.findIndex((q) => q.id === qid);
+      if (memIdx !== -1) memoryStore.quotes[memIdx] = updatedQt;
+
+      return jsonRes({ outcome: 'updated', id: qid, quote: updatedQt, version: nextVersion });
     }
   }
 
@@ -4548,14 +4767,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const rawLines = dataJson.lines || q.lines || [];
       const lines: any[] = rawLines.map((l: any) => ({
         kind: l.kind || 'item',
-        description: l.description || l.name || 'Enterprise Service / Solution',
-        hsnSac: l.hsnSac || '998313',
-        qty: Number(l.qty) || 1,
+        description: l.description || l.name || '',
+        hsnSac: l.hsnSac || '',
+        qty: Number(l.qty) || 0,
         unit: l.unit || 'Nos',
         rate: Number(l.ratePaise ?? l.rate ?? 0),
         discount: Number(l.discountPaise ?? l.discount ?? 0),
         taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 18),
+        taxRatePct: Number(l.taxRatePct ?? 0),
         cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
         sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
         igst: Number(l.igstPaise ?? l.igst ?? 0),
@@ -4597,27 +4816,10 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const igst = Number(totalsObj.igst ?? q.igst ?? 0);
       const subTotal = Number(totalsObj.subTotal ?? q.sub_total ?? taxable);
       const discountTotal = Number(totalsObj.discountTotal ?? 0);
+      const exemptTotal = Number(totalsObj.exemptTotal ?? 0);
 
       const docCurrency = q.currency || dataJson.currency || partyDetails?.currency || companySettings.currency || 'INR';
       const exchangeRate = Number(q.exchange_rate || dataJson.exchangeRate || 1);
-
-      if (lines.length === 0) {
-        lines.push({
-          kind: 'item',
-          description: 'Enterprise Solution Implementation',
-          hsnSac: '998313',
-          qty: 1,
-          unit: 'service',
-          rate: grandTotal,
-          discount: 0,
-          taxable: taxable || grandTotal,
-          taxRatePct: 18,
-          cgst,
-          sgst,
-          igst,
-          total: grandTotal,
-        });
-      }
 
       const docInput: DocInput = {
         kind: 'quotation',
@@ -4631,7 +4833,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         number: q.display_number || q.displayNumber || q.number || 'QT/26-27/0001',
         date: q.date || new Date().toISOString().split('T')[0],
         validUntil: q.valid_until || q.validUntil || null,
-        placeOfSupply: billToStateCode,
+        placeOfSupply: q.place_of_supply || dataJson.placeOfSupply || billToStateCode,
         company: companySettings,
         billTo: {
           name: billToName,
@@ -4648,6 +4850,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           subTotal,
           discountTotal,
           taxable,
+          exemptTotal,
           cgst,
           sgst,
           igst,
@@ -4680,14 +4883,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const rawLines = dataJson.lines || o.lines || [];
       const lines: any[] = rawLines.map((l: any) => ({
         kind: l.kind || 'item',
-        description: l.description || l.name || 'Enterprise Service / Solution',
-        hsnSac: l.hsnSac || '998313',
-        qty: Number(l.qty) || 1,
+        description: l.description || l.name || '',
+        hsnSac: l.hsnSac || '',
+        qty: Number(l.qty) || 0,
         unit: l.unit || 'Nos',
         rate: Number(l.ratePaise ?? l.rate ?? 0),
         discount: Number(l.discountPaise ?? l.discount ?? 0),
         taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 18),
+        taxRatePct: Number(l.taxRatePct ?? 0),
         cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
         sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
         igst: Number(l.igstPaise ?? l.igst ?? 0),
@@ -4720,37 +4923,27 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const igst = Number(totalsObj.igst ?? o.igst ?? 0);
       const subTotal = Number(totalsObj.subTotal ?? o.sub_total ?? taxable);
       const discountTotal = Number(totalsObj.discountTotal ?? 0);
-
-      if (lines.length === 0) {
-        lines.push({
-          kind: 'item',
-          description: 'Confirmed Scope Items',
-          hsnSac: '998313',
-          qty: 1,
-          unit: 'service',
-          rate: grandTotal,
-          discount: 0,
-          taxable: taxable || grandTotal,
-          taxRatePct: 18,
-          cgst,
-          sgst,
-          igst,
-          total: grandTotal,
-        });
-      }
+      const exemptTotal = Number(totalsObj.exemptTotal ?? 0);
 
       const refs: { label: string; value: string }[] = [];
       if (o.quote_id || o.quoteId) {
         refs.push({ label: 'Quotation Ref', value: o.quote_number || 'QT' });
       }
 
+      const docCurrency = o.currency || dataJson.currency || customer?.currency || companySettings.currency || 'INR';
+      const exchangeRate = Number(o.exchange_rate || dataJson.exchangeRate || 1);
+
       const docInput: DocInput = {
         kind: 'order',
         number: o.number || 'SO/26-27/0001',
         date: o.date || new Date().toISOString().split('T')[0],
         expectedDelivery: o.expected_delivery || o.expectedDelivery || null,
-        placeOfSupply: billToStateCode,
-        company: DEFAULT_HOPEPITOME_COMPANY,
+        placeOfSupply: o.place_of_supply || dataJson.placeOfSupply || billToStateCode,
+        currency: docCurrency,
+        exchangeRate,
+        baseCurrency: companySettings.currency || 'INR',
+        baseTotals: dataJson.baseTotals || null,
+        company: companySettings,
         billTo: {
           name: billToName,
           company: billToCompany,
@@ -4765,12 +4958,13 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           subTotal,
           discountTotal,
           taxable,
+          exemptTotal,
           cgst,
           sgst,
           igst,
           roundOff: 0,
           grandTotal,
-          inWords: amountInWords(grandTotal),
+          inWords: currencyAmountInWords(grandTotal, docCurrency),
         },
         refs,
         terms: '1. Order delivery commences upon receipt of signed contract and payment milestone clearance.\n2. Any variation in scope of work shall be billed as an addendum.\n3. HopEpitome standard service levels and warranty provisions apply.',
@@ -4794,14 +4988,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const rawLines = dataJson.lines || inv.lines || [];
       const lines: any[] = rawLines.map((l: any) => ({
         kind: l.kind || 'item',
-        description: l.description || l.name || 'Enterprise Service / Solution',
-        hsnSac: l.hsnSac || '998313',
-        qty: Number(l.qty) || 1,
+        description: l.description || l.name || '',
+        hsnSac: l.hsnSac || '',
+        qty: Number(l.qty) || 0,
         unit: l.unit || 'Nos',
         rate: Number(l.ratePaise ?? l.rate ?? 0),
         discount: Number(l.discountPaise ?? l.discount ?? 0),
         taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 18),
+        taxRatePct: Number(l.taxRatePct ?? 0),
         cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
         sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
         igst: Number(l.igstPaise ?? l.igst ?? 0),
@@ -4835,24 +5029,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const igst = Number(totalsObj.igst ?? inv.igst ?? 0);
       const subTotal = Number(totalsObj.subTotal ?? inv.sub_total ?? taxable);
       const discountTotal = Number(totalsObj.discountTotal ?? 0);
-
-      if (lines.length === 0) {
-        lines.push({
-          kind: 'item',
-          description: 'Professional Services Supplied',
-          hsnSac: '998313',
-          qty: 1,
-          unit: 'service',
-          rate: grandTotal,
-          discount: 0,
-          taxable: taxable || grandTotal,
-          taxRatePct: 18,
-          cgst,
-          sgst,
-          igst,
-          total: grandTotal,
-        });
-      }
+      const exemptTotal = Number(totalsObj.exemptTotal ?? 0);
 
       const refs: { label: string; value: string }[] = [];
       if (inv.order_id || inv.orderId) refs.push({ label: 'Sales Order', value: inv.order_number || inv.orderId });
@@ -4884,7 +5061,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         number: inv.number || 'INV/26-27/0001',
         date: inv.date || new Date().toISOString().split('T')[0],
         dueDate: inv.due_date || inv.dueDate || null,
-        placeOfSupply: billToStateCode,
+        placeOfSupply: inv.place_of_supply || dataJson.placeOfSupply || billToStateCode,
         company: companySettings,
         billTo: {
           name: billToName,
@@ -4901,6 +5078,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           subTotal,
           discountTotal,
           taxable,
+          exemptTotal,
           cgst,
           sgst,
           igst,
