@@ -793,7 +793,7 @@ function CreditNoteDialog({ invoice, initialReissue = false, onClose }: { invoic
             taxRate: l.taxRate,
           })),
           currency: cust?.currency || invoice.currency,
-          placeOfSupply: cust?.state || (cust?.country === 'IN' ? '29' : '96'),
+          placeOfSupply: (cust as any)?.stateCode || (cust?.country === 'IN' ? '29' : '96'),
           type: 'tax_invoice',
         });
         toast('Invoice cancelled and re-issued as draft');

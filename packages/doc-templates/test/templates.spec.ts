@@ -215,4 +215,42 @@ describe('document templates', () => {
     expect(html).not.toContain('LUT No.');
     expect(html).not.toContain('AD290324001234F');
   });
+
+  it('prints billTo state + stateCode, Unregistered status, POS Kerala (32), and item name above description', async () => {
+    const html = await renderDocumentHtml(base({
+      placeOfSupply: '32',
+      taxTreatment: 'inter_state',
+      billTo: {
+        name: 'Kochi Buyer',
+        address: 'Marine Drive, Kochi',
+        state: 'Kerala',
+        stateCode: '32',
+        country: 'IN',
+        taxStatus: 'unregistered',
+      },
+      lines: [
+        {
+          kind: 'item',
+          name: 'Website Redesign Package',
+          description: 'Responsive 10-page marketing site with CMS',
+          hsnSac: '998314',
+          qty: 1,
+          unit: 'Nos',
+          rate: 2500000,
+          discount: 0,
+          taxable: 2500000,
+          taxRatePct: 18,
+          cgst: 0,
+          sgst: 0,
+          igst: 450000,
+          total: 2950000,
+        },
+      ],
+    }));
+
+    expect(html).toContain('Kerala (32)');
+    expect(html).toContain('Unregistered');
+    expect(html).toContain('<b>Website Redesign Package</b>');
+    expect(html).toContain('Responsive 10-page marketing site with CMS');
+  });
 });

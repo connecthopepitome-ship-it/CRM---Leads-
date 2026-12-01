@@ -346,6 +346,37 @@ function resolveStateAndCode(inputState?: string | null, inputCode?: string | nu
   return { code: '29', name: 'Karnataka' };
 }
 
+function inferIndianStateFromPincode(pincode?: string | null): { code: string; name: string } | null {
+  const p = (pincode || '').trim();
+  if (!/^\d{6}$/.test(p)) return null;
+  const p2 = Number(p.slice(0, 2));
+  let code = '';
+  if (p2 === 11) code = '07'; // Delhi
+  else if (p2 >= 12 && p2 <= 13) code = '06'; // Haryana
+  else if (p2 >= 14 && p2 <= 16) code = '03'; // Punjab
+  else if (p2 === 17) code = '02'; // Himachal Pradesh
+  else if (p2 >= 18 && p2 <= 19) code = '01'; // J&K
+  else if (p2 >= 20 && p2 <= 28) code = '09'; // Uttar Pradesh
+  else if (p2 >= 30 && p2 <= 34) code = '08'; // Rajasthan
+  else if (p2 >= 36 && p2 <= 39) code = '24'; // Gujarat
+  else if (p2 >= 40 && p2 <= 44) code = '27'; // Maharashtra
+  else if (p2 >= 45 && p2 <= 48) code = '23'; // Madhya Pradesh
+  else if (p2 === 49) code = '22'; // Chhattisgarh
+  else if (p2 >= 50 && p2 <= 50) code = '36'; // Telangana
+  else if (p2 >= 51 && p2 <= 53) code = '37'; // Andhra Pradesh
+  else if (p2 >= 56 && p2 <= 59) code = '29'; // Karnataka
+  else if (p2 >= 60 && p2 <= 64) code = '33'; // Tamil Nadu
+  else if (p2 >= 67 && p2 <= 69) code = '32'; // Kerala
+  else if (p2 >= 70 && p2 <= 74) code = '19'; // West Bengal
+  else if (p2 >= 75 && p2 <= 77) code = '21'; // Odisha
+  else if (p2 === 78) code = '18'; // Assam
+  else if (p2 >= 80 && p2 <= 85) code = '10'; // Bihar / Jharkhand
+  if (code && GST_STATE_CODE_MAP[code]) {
+    return { code, name: GST_STATE_CODE_MAP[code] };
+  }
+  return null;
+}
+
 function calculateLinesAndTotals(
   submittedLines: any[],
   placeOfSupply = '29',
@@ -496,11 +527,47 @@ async function getCompanySettings(db?: D1DatabaseLike): Promise<any> {
     company.taxRegistered = false;
     company.gstRegistered = false;
   }
-  if (!company.gstin && company.country === 'IN') {
-    company.gstin = '29ABCDE1234F1ZW';
-  }
-
   return company;
+}
+
+const PLACEHOLDER_GSTINS = new Set(['29ABCDE1234F1Z5', '29ABCDE1234F1ZW']);
+
+function assertValidCompanyTaxRegistration(company: any): string | null {
+  if (!company || company.taxRegistered === false) return null;
+  if ((company.country || 'IN') === 'IN') {
+    const gstin = String(company.gstin || '').trim().toUpperCase();
+    if (!gstin || PLACEHOLDER_GSTINS.has(gstin)) {
+      return 'Company GSTIN is missing or using a placeholder. Configure a valid GSTIN in Settings > Company before issuing a tax invoice.';
+    }
+    const err = validateGstin(gstin, company.stateCode || undefined);
+    if (err) {
+      return `Company GSTIN in Settings > Company is invalid (${err}).`;
+    }
+  }
+  return null;
+}
+
+function buildPartyBillingFields(partyDetails: any, fallbackStateCode = '29') {
+  let extra: any = {};
+  try {
+    extra = partyDetails?.data_json
+      ? (typeof partyDetails.data_json === 'string' ? JSON.parse(partyDetails.data_json) : partyDetails.data_json)
+      : {};
+  } catch {}
+  const country = (partyDetails?.country || extra.country || 'IN').trim().toUpperCase();
+  const gstin = partyDetails?.gstin || null;
+  const trn = partyDetails?.tax_id || extra.taxId || null;
+  const rawState = partyDetails?.state || extra.billing?.state || null;
+  const rawStateCode = partyDetails?.stateCode || partyDetails?.state_code || extra.stateCode || extra.billing?.stateCode || null;
+  const stateCode = country !== 'IN'
+    ? '96'
+    : (gstin || rawState || rawStateCode ? resolveStateAndCode(rawState, rawStateCode, gstin).code : fallbackStateCode);
+  const state = country !== 'IN'
+    ? (rawState || '')
+    : (rawState || (stateCode && GST_STATE_CODE_MAP[stateCode]) || '');
+  const taxStatus = partyDetails?.tax_status || extra.taxStatus || (country !== 'IN' ? 'overseas' : (gstin ? 'registered' : 'unregistered'));
+  const address = partyDetails?.billingAddress || partyDetails?.billing_address || partyDetails?.address || extra.billing?.line1 || (partyDetails?.city ? `${partyDetails.city}${partyDetails.pincode ? ' - ' + partyDetails.pincode : ''}` : 'Address on file');
+  return { country, gstin, trn: country === 'AE' ? trn : null, taxId: country !== 'IN' && country !== 'AE' ? trn : null, state, stateCode, taxStatus, address };
 }
 
 async function getNextCustomerCode(db?: D1DatabaseLike): Promise<string> {
@@ -996,7 +1063,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               company: r.company,
               phone: r.phone,
               email: r.email,
+              address: extra.address || null,
               city: r.city,
+              state: extra.state || null,
+              stateCode: extra.stateCode || null,
+              country: extra.country || 'IN',
               pincode: r.pincode,
               sourceId: r.source_id,
               sourceLabel: (r.source_id && mMap[`leadSources:${r.source_id}`]) || getSourceLabel(r.source_id),
@@ -1068,6 +1139,25 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const pincode = (body.pincode || '').trim() || null;
       const sourceId = (body.sourceId || body.source_id || '').trim() || null;
       const interestProductId = (body.interestProductId || body.interest_product_id || '').trim() || null;
+      const leadCountry = (body.country || 'IN').trim().toUpperCase();
+      const leadAddress = (body.address || '').trim() || null;
+      let leadState = (body.state || '').trim() || null;
+      let leadStateCode = (body.stateCode || '').trim() || null;
+      if (leadCountry === 'IN') {
+        if (leadState || leadStateCode) {
+          const resolved = resolveStateAndCode(leadState, leadStateCode, null);
+          leadState = resolved.name;
+          leadStateCode = resolved.code;
+        } else {
+          const inferred = inferIndianStateFromPincode(pincode);
+          if (inferred) {
+            leadState = inferred.name;
+            leadStateCode = inferred.code;
+          }
+        }
+      } else {
+        leadStateCode = '96';
+      }
 
       const newLead = {
         id,
@@ -1075,7 +1165,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         company: (body.company || '').trim() || null,
         phone: phone || null,
         email: email || null,
+        address: leadAddress,
         city: (body.city || '').trim() || null,
+        state: leadState,
+        stateCode: leadStateCode,
+        country: leadCountry,
         pincode,
         sourceId,
         source_id: sourceId,
@@ -1117,6 +1211,10 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             newLead.expectedValue,
             newLead.notes,
             JSON.stringify({
+              address: leadAddress,
+              state: leadState,
+              stateCode: leadStateCode,
+              country: leadCountry,
               pincode,
               sourceId,
               interestProductId,
@@ -1318,24 +1416,61 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const legalName = displayName;
       const phone = lead.phone || null;
       const email = lead.email || null;
-      const city = lead.city || 'Bengaluru';
-      const pincode = lead.pincode || null;
-      const state = 'Karnataka';
-      const address = city ? (pincode ? `${city} - ${pincode}, India` : `${city}, India`) : 'Bengaluru, India';
+      let leadExtra: any = {};
+      try { leadExtra = lead.data_json ? JSON.parse(lead.data_json) : {}; } catch {}
+
+      const country = (body.country || lead.country || leadExtra.country || 'IN').trim().toUpperCase();
+      const city = (lead.city || '').trim() || null;
+      const pincode = (lead.pincode || '').trim() || null;
+      const rawAddress = (body.address || lead.address || leadExtra.address || '').trim();
+      const rawGstin = (body.gstin || '').trim().toUpperCase() || null;
+
+      let state = (body.state || lead.state || leadExtra.state || '').trim() || '';
+      let stateCode = (body.stateCode || lead.stateCode || leadExtra.stateCode || '').trim() || '';
+      if (country === 'IN') {
+        if (rawGstin || state || stateCode) {
+          const resolved = resolveStateAndCode(state, stateCode, rawGstin);
+          state = resolved.name;
+          stateCode = resolved.code;
+        } else {
+          const inferred = inferIndianStateFromPincode(pincode);
+          if (inferred) {
+            state = inferred.name;
+            stateCode = inferred.code;
+          } else {
+            state = '';
+            stateCode = '';
+          }
+        }
+      } else {
+        stateCode = '96';
+      }
+
+      const taxStatus = rawGstin ? 'registered' : (country !== 'IN' ? 'overseas' : 'unregistered');
+      const currency = country === 'IN' ? 'INR' : (country === 'AE' ? 'AED' : 'USD');
+      const addressParts = [rawAddress, city, state, pincode, country === 'IN' ? 'India' : country].filter(Boolean);
+      const address = rawAddress || (addressParts.length ? addressParts.join(', ') : '');
+      const billingObj = { line1: rawAddress || address, city, state, stateCode, pincode, country };
       const contacts = [{ id: 'cnt-' + Date.now(), name: lead.name || displayName, phone, email, isPrimary: true }];
-      const addresses = [{ id: 'addr-' + Date.now(), line1: address, city, state, type: 'billing' }];
+      const addresses = [{ id: 'addr-' + Date.now(), ...billingObj, type: 'billing' }];
 
       const newCust = {
         id: customerId,
         code,
         displayName,
         legalName,
-        gstin: null,
+        gstin: rawGstin,
+        taxId: rawGstin,
+        taxStatus,
+        country,
+        currency,
         phone,
         email,
         address,
+        billingAddress: address,
         city,
         state,
+        stateCode,
         contacts,
         addresses,
       };
@@ -1343,8 +1478,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare(`
-            INSERT INTO customers (id, code, display_name, legal_name, gstin, phone, email, address, city, state, data_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO customers (id, code, display_name, legal_name, gstin, phone, email, address, city, state, country, currency, tax_status, tax_id, billing_address, data_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).bind(
             newCust.id,
             newCust.code,
@@ -1356,12 +1491,19 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             newCust.address,
             newCust.city,
             newCust.state,
+            newCust.country,
+            newCust.currency,
+            newCust.taxStatus,
+            newCust.taxId,
+            newCust.billingAddress,
             JSON.stringify({
               contacts: newCust.contacts,
               addresses: newCust.addresses,
-              territoryId: body.territoryId || null,
+              billing: billingObj,
+              stateCode: newCust.stateCode,
+              territoryId: body.territoryId || leadExtra.territoryId || null,
               customerGroupId: body.customerGroupId || null,
-              tags: Array.isArray(body.tags) ? body.tags : [],
+              tags: Array.isArray(body.tags) ? body.tags : (Array.isArray(leadExtra.tags) ? leadExtra.tags : []),
             }),
             new Date().toISOString(),
             new Date().toISOString()
@@ -1443,7 +1585,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               company: row.company,
               phone: row.phone,
               email: row.email,
+              address: extra.address || null,
               city: row.city,
+              state: extra.state || null,
+              stateCode: extra.stateCode || null,
+              country: extra.country || 'IN',
               pincode: row.pincode,
               sourceId: row.source_id,
               sourceLabel: (row.source_id && mMap[`leadSources:${row.source_id}`]) || getSourceLabel(row.source_id),
@@ -1513,9 +1659,29 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try { existingData = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
           const territoryId = body.territoryId !== undefined ? body.territoryId : existingData.territoryId ?? null;
           const tags = body.tags !== undefined ? body.tags : existingData.tags ?? [];
-          const nextDataJson = JSON.stringify({ ...existingData, pincode, sourceId, interestProductId, territoryId, tags });
+          const city = body.city !== undefined ? body.city : row.city;
+          const address = body.address !== undefined ? (body.address || null) : existingData.address ?? null;
+          const country = (body.country !== undefined ? (body.country || 'IN') : (existingData.country || 'IN')).toUpperCase();
+          let state = body.state !== undefined ? (body.state || null) : existingData.state ?? null;
+          let stateCode = body.stateCode !== undefined ? (body.stateCode || null) : existingData.stateCode ?? null;
+          if (country === 'IN') {
+            if (state || stateCode) {
+              const resolved = resolveStateAndCode(state, stateCode, null);
+              state = resolved.name;
+              stateCode = resolved.code;
+            } else if (pincode) {
+              const inferred = inferIndianStateFromPincode(pincode);
+              if (inferred) {
+                state = inferred.name;
+                stateCode = inferred.code;
+              }
+            }
+          } else {
+            stateCode = '96';
+          }
+          const nextDataJson = JSON.stringify({ ...existingData, address, state, stateCode, country, pincode, sourceId, interestProductId, territoryId, tags });
 
-          await db.prepare('UPDATE leads SET name = ?, stage = ?, sla_status = ?, expected_value = ?, pincode = ?, source_id = ?, interest_product_id = ?, data_json = ?, assigned_user_id = ?, assigned_to = ?, team_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(name, stage, slaStatus, expectedValue, pincode, sourceId, interestProductId, nextDataJson, assignedUserId, assignedTo, teamId, id).run();
+          await db.prepare('UPDATE leads SET name = ?, stage = ?, sla_status = ?, expected_value = ?, city = ?, pincode = ?, source_id = ?, interest_product_id = ?, data_json = ?, assigned_user_id = ?, assigned_to = ?, team_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(name, stage, slaStatus, expectedValue, city, pincode, sourceId, interestProductId, nextDataJson, assignedUserId, assignedTo, teamId, id).run();
         } catch (e) {
           console.error('D1 lead patch error:', e);
         }
@@ -1587,7 +1753,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               address: r.address,
               city: r.city,
               state: r.state,
-              stateCode: r.state_code || data.stateCode || (r.gstin ? r.gstin.substring(0, 2) : (r.country === 'IN' ? r.state : '96')),
+              stateCode: (r.country || data.country || 'IN') !== 'IN' ? '96' : resolveStateAndCode(r.state, r.state_code || data.stateCode, r.gstin).code,
               contacts: data.contacts || [],
               addresses: data.addresses || [],
               territoryId: data.territoryId || null,
@@ -2143,7 +2309,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               address: row.address,
               city: row.city,
               state: row.state,
-              stateCode: row.state_code || data.stateCode || (row.gstin ? row.gstin.substring(0, 2) : (row.country === 'IN' ? row.state : '96')),
+              stateCode: (row.country || data.country || 'IN') !== 'IN' ? '96' : resolveStateAndCode(row.state, row.state_code || data.stateCode, row.gstin).code,
               contacts: data.contacts || [],
               addresses: data.addresses || [],
               assignedUserId: row.assigned_user_id || null,
@@ -2575,6 +2741,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             status: r.status,
             totals: d.totals || { grandTotal: r.grand_total },
             lines: d.lines || [],
+            placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+            overallDiscountPct: d.overallDiscountPct || 0,
             currency: r.currency || d.currency || 'INR',
             exchangeRate: r.exchange_rate || d.exchangeRate || 1,
             baseGrandTotal: r.base_grand_total || d.baseGrandTotal || r.grand_total,
@@ -2615,10 +2783,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     }
 
     let customerName = qt.partyName;
+    let custRow: any = null;
     if (db) {
       try {
-        const { results } = await db.prepare('SELECT display_name, legal_name FROM customers WHERE id = ?').bind(customerId).all();
-        if (results?.[0]) customerName = (results[0] as any).display_name || (results[0] as any).legal_name;
+        const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customerId).all();
+        if (results?.[0]) {
+          custRow = results[0];
+          customerName = custRow.display_name || custRow.legal_name || customerName;
+        }
       } catch (e) {}
     }
 
@@ -2626,19 +2798,36 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const newOrdId = 'ord-' + Date.now();
 
     const company = await getCompanySettings(db);
-    const qPlaceOfSupply = (qt as any).placeOfSupply || (qt as any).place_of_supply || '29';
+    const docCurrency = qt.currency || 'INR';
+    const exchangeRate = Number(qt.exchangeRate) || 1;
+    const custStateCode = custRow ? resolveStateAndCode(custRow.state, custRow.state_code, custRow.gstin).code : undefined;
+    const posRes = determinePlaceOfSupply(
+      { country: company.country || 'IN', stateCode: company.stateCode || '29' },
+      { country: custRow?.country || 'IN', stateCode: custStateCode },
+      (qt as any).placeOfSupply || (qt as any).place_of_supply || undefined
+    );
+    const qPlaceOfSupply = posRes.code;
+
     const computed = calculateLinesAndTotals(
       qt.lines,
       qPlaceOfSupply,
       company.stateCode || '29',
       company.taxRegistered ?? true,
-      0,
+      Number((qt as any).overallDiscountPct) || 0,
       {
         company,
+        customer: custRow ? {
+          country: custRow.country,
+          stateCode: custStateCode,
+          taxStatus: custRow.tax_status,
+          taxId: custRow.tax_id || custRow.gstin,
+          currency: custRow.currency,
+        } : undefined,
         currency: docCurrency,
         exchangeRate,
-        baseCurrency: company.currency || 'INR',
+        baseCurrency: company.baseCurrency || company.currency || 'INR',
         docType: 'order',
+        exportOption: company.lutNumber ? 'lut' : 'igst',
       }
     );
     const processedLines = computed.lines.map((l: any) => ({
@@ -2648,9 +2837,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       pendingQty: l.qty,
     }));
 
-    const docCurrency = qt.currency || 'INR';
-    const exchangeRate = Number(qt.exchangeRate) || 1;
-    const baseGrandTotal = Number(qt.baseGrandTotal) || Number(qt.totals?.grandTotal || 0);
+    const baseGrandTotal = computed.baseTotals?.grandTotal ?? (Number(qt.baseGrandTotal) || Number(computed.totals?.grandTotal || 0));
 
     const newOrd = {
       id: newOrdId,
@@ -2658,15 +2845,20 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       customerId,
       customerName,
       quoteId: qid,
+      quoteNumber: qt.displayNumber,
       status: 'confirmed',
       date: new Date().toISOString().slice(0, 10),
       expectedDelivery: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
       totals: computed.totals,
+      baseTotals: computed.baseTotals,
       lines: processedLines,
       placeOfSupply: qPlaceOfSupply,
       currency: docCurrency,
       exchangeRate,
-      baseGrandTotal: computed.baseTotals?.grandTotal ?? Math.round(computed.totals.grandTotal * exchangeRate),
+      baseGrandTotal,
+      treatment: computed.treatment,
+      title: computed.title,
+      lutText: computed.lutText,
       invoices: [],
       version: 1,
     };
@@ -2686,7 +2878,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           newOrd.date,
           newOrd.expectedDelivery,
           newOrd.totals?.grandTotal || 0,
-          JSON.stringify({ lines: newOrd.lines, totals: newOrd.totals, invoices: newOrd.invoices, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate }),
+          JSON.stringify({ lines: newOrd.lines, totals: newOrd.totals, baseTotals: newOrd.baseTotals, invoices: newOrd.invoices, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate, quoteNumber: qt.displayNumber, treatment: computed.treatment, title: computed.title, lutText: computed.lutText }),
           new Date().toISOString(),
           new Date().toISOString(),
           1,
@@ -2730,6 +2922,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             status: r.status,
             totals: d.totals || { grandTotal: r.grand_total },
             lines: d.lines || [],
+            placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+            overallDiscountPct: d.overallDiscountPct || 0,
             currency: r.currency || d.currency || 'INR',
             exchangeRate: r.exchange_rate || d.exchangeRate || 1,
             baseGrandTotal: r.base_grand_total || d.baseGrandTotal || r.grand_total,
@@ -2784,10 +2978,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     }
 
     let customerName = qt.partyName;
+    let custRow: any = null;
     if (db) {
       try {
-        const { results } = await db.prepare('SELECT display_name, legal_name FROM customers WHERE id = ?').bind(customerId).all();
-        if (results?.[0]) customerName = (results[0] as any).display_name || (results[0] as any).legal_name;
+        const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customerId).all();
+        if (results?.[0]) {
+          custRow = results[0];
+          customerName = custRow.display_name || custRow.legal_name || customerName;
+        }
       } catch (e) {}
     }
 
@@ -2795,19 +2993,36 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const newInvId = 'inv-' + Date.now();
 
     const company = await getCompanySettings(db);
-    const qPlaceOfSupply = (qt as any).placeOfSupply || (qt as any).place_of_supply || '29';
+    const docCurrency = qt.currency || 'INR';
+    const exchangeRate = Number(qt.exchangeRate) || 1;
+    const custStateCode = custRow ? resolveStateAndCode(custRow.state, custRow.state_code, custRow.gstin).code : undefined;
+    const posRes = determinePlaceOfSupply(
+      { country: company.country || 'IN', stateCode: company.stateCode || '29' },
+      { country: custRow?.country || 'IN', stateCode: custStateCode },
+      (qt as any).placeOfSupply || (qt as any).place_of_supply || undefined
+    );
+    const qPlaceOfSupply = posRes.code;
+
     const computed = calculateLinesAndTotals(
       qt.lines,
       qPlaceOfSupply,
       company.stateCode || '29',
       company.taxRegistered ?? true,
-      0,
+      Number((qt as any).overallDiscountPct) || 0,
       {
         company,
+        customer: custRow ? {
+          country: custRow.country,
+          stateCode: custStateCode,
+          taxStatus: custRow.tax_status,
+          taxId: custRow.tax_id || custRow.gstin,
+          currency: custRow.currency,
+        } : undefined,
         currency: docCurrency,
         exchangeRate,
-        baseCurrency: company.currency || 'INR',
+        baseCurrency: company.baseCurrency || company.currency || 'INR',
         docType: 'tax_invoice',
+        exportOption: company.lutNumber ? 'lut' : 'igst',
       }
     );
     const processedLines = computed.lines.map((l: any) => ({
@@ -2816,10 +3031,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     }));
 
     const grandTotal = computed.totals?.grandTotal || 0;
-    const docCurrency = qt.currency || 'INR';
-    const exchangeRate = Number(qt.exchangeRate) || 1;
     const baseGrandTotal = computed.baseTotals?.grandTotal ?? Math.round(grandTotal * exchangeRate);
-    const invType = qt.title ? (qt.treatment === 'export_lut' || qt.treatment === 'export_igst' ? 'export_invoice' : (qt.treatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice')) : 'tax_invoice';
+    const invType = computed.treatment === 'export_lut' || computed.treatment === 'export_igst' ? 'export_invoice' : (computed.treatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice');
+    if (invType !== 'bill_of_supply') {
+      const gstinBlock = assertValidCompanyTaxRegistration(company);
+      if (gstinBlock) {
+        return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Company GSTIN required', status: 422, code: 'COMPANY_GSTIN_REQUIRED', message: gstinBlock }, 422);
+      }
+    }
 
     const newInv = {
       id: newInvId,
@@ -2827,6 +3046,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       customerId,
       customerName,
       quoteId: qid,
+      quoteNumber: qt.displayNumber,
       orderId: null,
       type: invType,
       status: 'issued',
@@ -2836,11 +3056,15 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       credited: 0,
       balanceDue: grandTotal,
       totals: computed.totals,
+      baseTotals: computed.baseTotals,
       lines: processedLines,
       placeOfSupply: qPlaceOfSupply,
       currency: docCurrency,
       exchangeRate,
       baseGrandTotal,
+      treatment: computed.treatment,
+      title: computed.title,
+      lutText: computed.lutText,
       pdf: { status: 'ready' },
       creditNotes: [],
       version: 1,
@@ -2866,7 +3090,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           0,
           0,
           grandTotal,
-          JSON.stringify({ lines: newInv.lines, totals: newInv.totals, quoteId: qid, quoteNumber: qt.displayNumber, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate, treatment: computed.treatment, title: computed.title }),
+          JSON.stringify({ lines: newInv.lines, totals: newInv.totals, baseTotals: newInv.baseTotals, quoteId: qid, quoteNumber: qt.displayNumber, placeOfSupply: qPlaceOfSupply, currency: docCurrency, exchangeRate, treatment: computed.treatment, title: computed.title, lutText: computed.lutText }),
           new Date().toISOString(),
           new Date().toISOString(),
           1,
@@ -3323,11 +3547,20 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           ord = {
             id: r.id,
             number: r.number,
+            quoteId: r.quote_id || d.quoteId || null,
+            quoteNumber: d.quoteNumber || null,
             customerId: r.customer_id,
             customerName: r.customer_name,
             status: r.status,
             totals: d.totals || { grandTotal: r.grand_total },
+            baseTotals: d.baseTotals || null,
             lines: d.lines || [],
+            invoices: d.invoices || [],
+            placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+            overallDiscountPct: d.overallDiscountPct || 0,
+            treatment: d.treatment || null,
+            title: d.title || null,
+            lutText: d.lutText || null,
             currency: r.currency || d.currency || 'INR',
             exchangeRate: r.exchange_rate || d.exchangeRate || 1,
             baseGrandTotal: r.base_grand_total || d.baseGrandTotal || r.grand_total,
@@ -3383,6 +3616,15 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const docCurrency = ord.currency || 'INR';
     const exchangeRate = Number(ord.exchangeRate) || 1;
     const baseGrandTotal = Number(ord.baseGrandTotal) || Number(grandTotal * exchangeRate);
+    const ordTreatment = (ord as any).treatment;
+    const invType = ordTreatment === 'export_lut' || ordTreatment === 'export_igst' ? 'export_invoice' : (ordTreatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice');
+    if (invType !== 'bill_of_supply') {
+      const company = await getCompanySettings(db);
+      const gstinBlock = assertValidCompanyTaxRegistration(company);
+      if (gstinBlock) {
+        return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Company GSTIN required', status: 422, code: 'COMPANY_GSTIN_REQUIRED', message: gstinBlock }, 422);
+      }
+    }
 
     const newInv = {
       id: newInvId,
@@ -3393,7 +3635,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       orderNumber: ord.number,
       quoteId: linkedQuoteId,
       quoteNumber: linkedQuoteNumber,
-      type: 'tax_invoice',
+      type: invType,
       status: 'issued',
       date: new Date().toISOString().slice(0, 10),
       dueDate: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
@@ -3401,10 +3643,15 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       credited: 0,
       balanceDue: grandTotal,
       totals: ord.totals,
+      baseTotals: (ord as any).baseTotals || null,
       lines: updatedLines,
+      placeOfSupply: (ord as any).placeOfSupply || null,
       currency: docCurrency,
       exchangeRate,
       baseGrandTotal,
+      treatment: ordTreatment || null,
+      title: (ord as any).title || null,
+      lutText: (ord as any).lutText || null,
       pdf: { status: 'ready' },
       creditNotes: [],
       version: 1,
@@ -3430,7 +3677,21 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           0,
           0,
           grandTotal,
-          JSON.stringify({ lines: newInv.lines, totals: newInv.totals, orderId: oid, orderNumber: ord.number, quoteId: linkedQuoteId, quoteNumber: linkedQuoteNumber, currency: docCurrency, exchangeRate }),
+          JSON.stringify({
+            lines: newInv.lines,
+            totals: newInv.totals,
+            baseTotals: (ord as any).baseTotals || null,
+            placeOfSupply: (ord as any).placeOfSupply || null,
+            treatment: (ord as any).treatment || null,
+            title: (ord as any).title || null,
+            lutText: (ord as any).lutText || null,
+            orderId: oid,
+            orderNumber: ord.number,
+            quoteId: linkedQuoteId,
+            quoteNumber: linkedQuoteNumber,
+            currency: docCurrency,
+            exchangeRate,
+          }),
           new Date().toISOString(),
           new Date().toISOString(),
           1,
@@ -3758,6 +4019,12 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       }
 
       const company = await getCompanySettings(db);
+      if (body.type !== 'bill_of_supply' && body.status !== 'draft') {
+        const gstinBlock = assertValidCompanyTaxRegistration(company);
+        if (gstinBlock) {
+          return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Company GSTIN required', status: 422, code: 'COMPANY_GSTIN_REQUIRED', message: gstinBlock }, 422);
+        }
+      }
       const posResult = determinePlaceOfSupply(
         { country: company.country || 'IN', stateCode: company.stateCode || '29' },
         { country: validInvCust?.country || 'IN', stateCode: custStateCode },
@@ -4838,6 +5105,32 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const norm = type.toLowerCase().replace(/s$/, '');
 
     const companySettings: any = await getCompanySettings(db);
+    const productNameMap: Record<string, string> = {};
+    if (db) {
+      try {
+        const { results: pRows } = await db.prepare("SELECT id, name FROM masters WHERE type = 'products'").all();
+        for (const pr of pRows || []) productNameMap[(pr as any).id] = (pr as any).name;
+      } catch {}
+    }
+    const mapDocLines = (rawLines: any[]) => rawLines.map((l: any) => {
+      const pid = l.productId || l.itemId || null;
+      return {
+        kind: l.kind || 'item',
+        name: l.name || (pid ? productNameMap[pid] : null) || null,
+        description: l.description || l.name || (pid ? productNameMap[pid] : '') || '',
+        hsnSac: l.hsnSac || '',
+        qty: Number(l.qty) || 0,
+        unit: l.unit || 'Nos',
+        rate: Number(l.ratePaise ?? l.rate ?? 0),
+        discount: Number(l.discountPaise ?? l.discount ?? 0),
+        taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
+        taxRatePct: Number(l.taxRatePct ?? 0),
+        cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
+        sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
+        igst: Number(l.igstPaise ?? l.igst ?? 0),
+        total: Number(l.totalPaise ?? l.total ?? l.amount ?? 0),
+      };
+    });
 
     if (norm === 'quote' || norm === 'quotation') {
       let q: any = null;
@@ -4851,22 +5144,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (!q) return null;
 
       const dataJson = q.data_json ? (typeof q.data_json === 'string' ? JSON.parse(q.data_json) : q.data_json) : {};
-      const rawLines = dataJson.lines || q.lines || [];
-      const lines: any[] = rawLines.map((l: any) => ({
-        kind: l.kind || 'item',
-        description: l.description || l.name || '',
-        hsnSac: l.hsnSac || '',
-        qty: Number(l.qty) || 0,
-        unit: l.unit || 'Nos',
-        rate: Number(l.ratePaise ?? l.rate ?? 0),
-        discount: Number(l.discountPaise ?? l.discount ?? 0),
-        taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 0),
-        cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
-        sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
-        igst: Number(l.igstPaise ?? l.igst ?? 0),
-        total: Number(l.totalPaise ?? l.total ?? l.amount ?? 0),
-      }));
+      const lines: any[] = mapDocLines(dataJson.lines || q.lines || []);
 
       const partyId = q.party_id || q.partyId;
       const partyType = q.party_type || q.partyType || 'customer';
@@ -4891,9 +5169,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
       const billToName = q.party_name || q.partyName || partyDetails?.displayName || partyDetails?.display_name || partyDetails?.name || 'Customer';
       const billToCompany = partyDetails?.legalName || partyDetails?.legal_name || partyDetails?.company || null;
-      const billToAddress = partyDetails?.billingAddress || partyDetails?.billing_address || partyDetails?.address || (partyDetails?.city ? `${partyDetails.city}${partyDetails.pincode ? ' - ' + partyDetails.pincode : ''}` : 'Address on file');
-      const billToGstin = partyDetails?.gstin || null;
-      const billToStateCode = partyDetails?.stateCode || partyDetails?.state_code || '29';
+      const partyBilling = buildPartyBillingFields(partyDetails, companySettings.stateCode || '29');
+      const rawPos = q.place_of_supply || dataJson.placeOfSupply || partyBilling.stateCode;
+      const resolvedPos = partyBilling.country !== 'IN' ? '96' : resolveStateAndCode(rawPos, rawPos, partyBilling.gstin).code;
 
       const totalsObj = dataJson.totals || q.totals || {};
       const grandTotal = Number(totalsObj.grandTotal ?? q.grand_total ?? 0);
@@ -4920,15 +5198,19 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         number: q.display_number || q.displayNumber || q.number || 'QT/26-27/0001',
         date: q.date || new Date().toISOString().split('T')[0],
         validUntil: q.valid_until || q.validUntil || null,
-        placeOfSupply: q.place_of_supply || dataJson.placeOfSupply || billToStateCode,
+        placeOfSupply: resolvedPos,
         company: companySettings,
         billTo: {
           name: billToName,
           company: billToCompany,
-          address: billToAddress,
-          gstin: billToGstin,
-          trn: partyDetails?.tax_id || null,
-          stateCode: billToStateCode,
+          address: partyBilling.address,
+          state: partyBilling.state,
+          stateCode: partyBilling.stateCode,
+          country: partyBilling.country,
+          taxStatus: partyBilling.taxStatus,
+          gstin: partyBilling.gstin,
+          trn: partyBilling.trn,
+          taxId: partyBilling.taxId,
           phone: partyDetails?.phone || null,
           email: partyDetails?.email || null,
         },
@@ -4967,22 +5249,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (!o) return null;
 
       const dataJson = o.data_json ? (typeof o.data_json === 'string' ? JSON.parse(o.data_json) : o.data_json) : {};
-      const rawLines = dataJson.lines || o.lines || [];
-      const lines: any[] = rawLines.map((l: any) => ({
-        kind: l.kind || 'item',
-        description: l.description || l.name || '',
-        hsnSac: l.hsnSac || '',
-        qty: Number(l.qty) || 0,
-        unit: l.unit || 'Nos',
-        rate: Number(l.ratePaise ?? l.rate ?? 0),
-        discount: Number(l.discountPaise ?? l.discount ?? 0),
-        taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 0),
-        cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
-        sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
-        igst: Number(l.igstPaise ?? l.igst ?? 0),
-        total: Number(l.totalPaise ?? l.total ?? l.amount ?? 0),
-      }));
+      const lines: any[] = mapDocLines(dataJson.lines || o.lines || []);
 
       const customerId = o.customer_id || o.customerId;
       let customer: any = null;
@@ -4998,9 +5265,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
       const billToName = o.customer_name || o.customerName || customer?.displayName || customer?.display_name || customer?.name || 'Customer';
       const billToCompany = customer?.legalName || customer?.legal_name || customer?.company || null;
-      const billToAddress = customer?.billingAddress || customer?.billing_address || (customer?.city ? `${customer.city}${customer.pincode ? ' - ' + customer.pincode : ''}` : 'Address on file');
-      const billToGstin = customer?.gstin || null;
-      const billToStateCode = customer?.stateCode || customer?.state_code || '29';
+      const custBilling = buildPartyBillingFields(customer, companySettings.stateCode || '29');
+      const rawPos = o.place_of_supply || dataJson.placeOfSupply || custBilling.stateCode;
+      const resolvedPos = custBilling.country !== 'IN' ? '96' : resolveStateAndCode(rawPos, rawPos, custBilling.gstin).code;
 
       const totalsObj = dataJson.totals || o.totals || {};
       const grandTotal = Number(totalsObj.grandTotal ?? o.grand_total ?? 0);
@@ -5014,7 +5281,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
       const refs: { label: string; value: string }[] = [];
       if (o.quote_id || o.quoteId) {
-        refs.push({ label: 'Quotation Ref', value: o.quote_number || 'QT' });
+        refs.push({ label: 'Quotation Ref', value: o.quote_number || dataJson.quoteNumber || o.quote_id || 'QT' });
       }
 
       const docCurrency = o.currency || dataJson.currency || customer?.currency || companySettings.currency || 'INR';
@@ -5025,18 +5292,25 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         number: o.number || 'SO/26-27/0001',
         date: o.date || new Date().toISOString().split('T')[0],
         expectedDelivery: o.expected_delivery || o.expectedDelivery || null,
-        placeOfSupply: o.place_of_supply || dataJson.placeOfSupply || billToStateCode,
+        placeOfSupply: resolvedPos,
         currency: docCurrency,
         exchangeRate,
         baseCurrency: companySettings.currency || 'INR',
         baseTotals: dataJson.baseTotals || null,
+        taxTreatment: dataJson.treatment,
+        lutText: dataJson.lutText,
         company: companySettings,
         billTo: {
           name: billToName,
           company: billToCompany,
-          address: billToAddress,
-          gstin: billToGstin,
-          stateCode: billToStateCode,
+          address: custBilling.address,
+          state: custBilling.state,
+          stateCode: custBilling.stateCode,
+          country: custBilling.country,
+          taxStatus: custBilling.taxStatus,
+          gstin: custBilling.gstin,
+          trn: custBilling.trn,
+          taxId: custBilling.taxId,
           phone: customer?.phone || null,
           email: customer?.email || null,
         },
@@ -5072,22 +5346,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (!inv) return null;
 
       const dataJson = inv.data_json ? (typeof inv.data_json === 'string' ? JSON.parse(inv.data_json) : inv.data_json) : {};
-      const rawLines = dataJson.lines || inv.lines || [];
-      const lines: any[] = rawLines.map((l: any) => ({
-        kind: l.kind || 'item',
-        description: l.description || l.name || '',
-        hsnSac: l.hsnSac || '',
-        qty: Number(l.qty) || 0,
-        unit: l.unit || 'Nos',
-        rate: Number(l.ratePaise ?? l.rate ?? 0),
-        discount: Number(l.discountPaise ?? l.discount ?? 0),
-        taxable: Number(l.taxablePaise ?? l.taxable ?? 0),
-        taxRatePct: Number(l.taxRatePct ?? 0),
-        cgst: Number(l.cgstPaise ?? l.cgst ?? 0),
-        sgst: Number(l.sgstPaise ?? l.sgst ?? 0),
-        igst: Number(l.igstPaise ?? l.igst ?? 0),
-        total: Number(l.totalPaise ?? l.total ?? l.amount ?? 0),
-      }));
+      const lines: any[] = mapDocLines(dataJson.lines || inv.lines || []);
 
       const customerId = inv.customer_id || inv.customerId;
       let customer: any = null;
@@ -5103,9 +5362,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
       const billToName = inv.customer_name || inv.customerName || customer?.displayName || customer?.display_name || customer?.name || 'Customer';
       const billToCompany = customer?.legalName || customer?.legal_name || customer?.company || null;
-      const billToAddress = customer?.billingAddress || customer?.billing_address || (customer?.city ? `${customer.city}${customer.pincode ? ' - ' + customer.pincode : ''}` : 'Address on file');
-      const billToGstin = customer?.gstin || null;
-      const billToStateCode = customer?.stateCode || customer?.state_code || '29';
+      const custBilling = buildPartyBillingFields(customer, companySettings.stateCode || '29');
+      const rawPos = inv.place_of_supply || dataJson.placeOfSupply || custBilling.stateCode;
+      const resolvedPos = custBilling.country !== 'IN' ? '96' : resolveStateAndCode(rawPos, rawPos, custBilling.gstin).code;
 
       const totalsObj = dataJson.totals || inv.totals || {};
       const grandTotal = Number(totalsObj.grandTotal ?? inv.grand_total ?? 0);
@@ -5119,8 +5378,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const exemptTotal = Number(totalsObj.exemptTotal ?? 0);
 
       const refs: { label: string; value: string }[] = [];
-      if (inv.order_id || inv.orderId) refs.push({ label: 'Sales Order', value: inv.order_number || inv.orderId });
-      if (inv.quote_id || inv.quoteId) refs.push({ label: 'Quotation', value: inv.quote_number || inv.quoteId });
+      if (inv.order_id || inv.orderId) refs.push({ label: 'Sales Order', value: inv.order_number || dataJson.orderNumber || inv.order_id || inv.orderId });
+      if (inv.quote_id || inv.quoteId) refs.push({ label: 'Quotation', value: inv.quote_number || dataJson.quoteNumber || inv.quote_id || inv.quoteId });
 
       let docTitle = inv.title || dataJson.title;
       if (!docTitle) {
@@ -5148,15 +5407,19 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         number: inv.number || 'INV/26-27/0001',
         date: inv.date || new Date().toISOString().split('T')[0],
         dueDate: inv.due_date || inv.dueDate || null,
-        placeOfSupply: inv.place_of_supply || dataJson.placeOfSupply || billToStateCode,
+        placeOfSupply: resolvedPos,
         company: companySettings,
         billTo: {
           name: billToName,
           company: billToCompany,
-          address: billToAddress,
-          gstin: billToGstin,
-          trn: customer?.tax_id || null,
-          stateCode: billToStateCode,
+          address: custBilling.address,
+          state: custBilling.state,
+          stateCode: custBilling.stateCode,
+          country: custBilling.country,
+          taxStatus: custBilling.taxStatus,
+          gstin: custBilling.gstin,
+          trn: custBilling.trn,
+          taxId: custBilling.taxId,
           phone: customer?.phone || null,
           email: customer?.email || null,
         },
@@ -5282,14 +5545,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         }
       }
 
-      const cd = customer?.data_json ? JSON.parse(customer.data_json) : {};
-      const resolvedState = resolveStateAndCode(customer?.state || cd.billing?.state, cd.stateCode || cd.billing?.stateCode, customer?.gstin);
-      const billToStateCode = resolvedState.code;
+      const custBilling = buildPartyBillingFields(customer, companySettings.stateCode || '29');
+      const billToStateCode = custBilling.stateCode;
 
       const billToName = customer?.display_name || customer?.legal_name || cn.customer_name || 'Customer';
       const billToCompany = customer?.legal_name || null;
-      const billToAddress = customer?.address || (customer?.city ? `${customer.city}${customer.pincode ? ' - ' + customer.pincode : ''}` : 'Address on file');
-      const billToGstin = customer?.gstin || null;
 
       const grandTotal = Number(cn.amount || 0);
       const taxable = Number(cn.taxable_amount || 0);
@@ -5337,10 +5597,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         billTo: {
           name: billToName,
           company: billToCompany,
-          address: billToAddress,
-          gstin: billToGstin,
-          trn: customer?.tax_id || null,
-          stateCode: billToStateCode,
+          address: custBilling.address,
+          state: custBilling.state,
+          stateCode: custBilling.stateCode,
+          country: custBilling.country,
+          taxStatus: custBilling.taxStatus,
+          gstin: custBilling.gstin,
+          trn: custBilling.trn,
+          taxId: custBilling.taxId,
           phone: customer?.phone || null,
           email: customer?.email || null,
         },

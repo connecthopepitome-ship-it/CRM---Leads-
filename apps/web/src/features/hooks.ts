@@ -73,7 +73,11 @@ export interface Lead {
   phoneValid: boolean;
   email: string | null;
   company: string | null;
+  address?: string | null;
   city: string | null;
+  state?: string | null;
+  stateCode?: string | null;
+  country?: string | null;
   pincode: string | null;
   stage: string;
   ownerId: string;

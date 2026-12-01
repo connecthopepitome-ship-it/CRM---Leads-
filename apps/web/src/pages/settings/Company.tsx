@@ -43,8 +43,8 @@ export function Company() {
     if (d) {
       const country = String(d.country ?? 'IN');
       const gstinVal = String(d.gstin ?? '');
-      // Do not accept placeholder 29ABCDE1234F1Z5
-      const cleanGstin = gstinVal === '29ABCDE1234F1Z5' ? '' : gstinVal;
+      // Do not accept placeholder GSTINs
+      const cleanGstin = gstinVal === '29ABCDE1234F1Z5' || gstinVal === '29ABCDE1234F1ZW' ? '' : gstinVal;
       setF({
         legalName: String(d.legalName ?? ''),
         tradeName: String(d.tradeName ?? ''),
@@ -130,7 +130,7 @@ export function Company() {
         if (!f.gstin) {
           throw new Error('GSTIN is required for tax-registered Indian entities.');
         }
-        if (f.gstin === '29ABCDE1234F1Z5') {
+        if (f.gstin === '29ABCDE1234F1Z5' || f.gstin === '29ABCDE1234F1ZW') {
           throw new Error('Please enter a valid, real GSTIN. Placeholder GSTIN is not allowed.');
         }
         const err = validateGstin(f.gstin, f.stateCode);

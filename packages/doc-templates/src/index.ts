@@ -67,6 +67,7 @@ export interface DocParty {
 
 export interface DocLine {
   kind?: 'item' | 'heading';
+  name?: string | null;
   description: string;
   hsnSac?: string | null;
   qty: number;
@@ -481,7 +482,9 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
         <tr class="item-row ${i % 2 === 1 ? 'row-alt' : ''}">
           <td class="col-num">${i + 1}</td>
           <td class="col-desc">
-            <div class="item-name">${nl2br(l.description)}</div>
+            ${l.name && l.name.trim() !== l.description.trim()
+              ? `<div class="item-name"><b>${esc(l.name)}</b></div>${l.description ? `<div class="item-desc" style="font-size:10.5px;color:#475569;margin-top:2px;">${nl2br(l.description)}</div>` : ''}`
+              : `<div class="item-name">${nl2br(l.description)}</div>`}
           </td>
           <td class="col-hsn font-mono">${esc(l.hsnSac || '—')}</td>
           <td class="r col-qty font-mono"><b>${esc(l.qty)}</b> <span class="unit">${esc(l.unit || 'Nos')}</span></td>
@@ -508,11 +511,15 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
     t.roundOff ? ['Round Off', t.roundOff] : null,
   ].filter(Boolean) as [string, number, string?][];
 
-  const posName = d.placeOfSupply
-    ? d.placeOfSupply === '96'
-      ? 'Outside India (96)'
-      : `${GST_STATES[d.placeOfSupply] ?? ''} (${d.placeOfSupply})`
-    : '';
+  const resolvePosLabel = (pos?: string | null): string => {
+    if (!pos) return '';
+    if (pos === '96') return 'Outside India (96)';
+    if (GST_STATES[pos]) return `${GST_STATES[pos]} (${pos})`;
+    const found = Object.entries(GST_STATES).find(([, n]) => n.toLowerCase() === pos.trim().toLowerCase());
+    if (found) return `${found[1]} (${found[0]})`;
+    return pos;
+  };
+  const posName = resolvePosLabel(d.placeOfSupply);
 
   const metaList = [
     ['Document Number', d.number ? `<b>${esc(d.number)}</b>` : '<span class="status-draft">DRAFT</span>'],
@@ -640,10 +647,19 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
         <div class="card-tag">Bill To / Client Scope</div>
         <div class="party-name">${esc(d.billTo.name)}</div>
         ${d.billTo.company && d.billTo.company !== d.billTo.name ? `<div class="party-company">${esc(d.billTo.company)}</div>` : ''}
-        <div class="party-address">${nl2br(d.billTo.address || [d.billTo.city, d.billTo.state, d.billTo.country].filter(Boolean).join(', ') || 'Address on file')}</div>
+        ${(() => {
+          const baseAddr = (d.billTo.address || [d.billTo.city, d.billTo.country].filter(Boolean).join(', ') || 'Address on file').trim();
+          const stName = d.billTo.state || (d.billTo.stateCode && GST_STATES[d.billTo.stateCode]) || '';
+          const stCode = d.billTo.stateCode || '';
+          const stLabel = stName ? (stCode && stCode !== '96' ? `${stName} (${stCode})` : stName) : (stCode && stCode !== '96' ? `State Code (${stCode})` : '');
+          const needsState = stLabel && !baseAddr.toLowerCase().includes(stName.toLowerCase());
+          const fullAddr = needsState ? `${baseAddr}\n${stLabel}` : baseAddr;
+          return `<div class="party-address">${nl2br(fullAddr)}</div>`;
+        })()}
         ${d.billTo.gstin ? `<div class="party-gst font-mono"><b>GSTIN:</b> ${esc(d.billTo.gstin)}</div>` : ''}
         ${d.billTo.trn ? `<div class="party-gst font-mono"><b>TRN:</b> ${esc(d.billTo.trn)}</div>` : ''}
         ${d.billTo.taxId && !d.billTo.gstin && !d.billTo.trn ? `<div class="party-gst font-mono"><b>Tax ID:</b> ${esc(d.billTo.taxId)}</div>` : ''}
+        ${!d.billTo.gstin && !d.billTo.trn && !d.billTo.taxId ? `<div class="party-gst"><b>Tax Status:</b> ${esc(d.billTo.taxStatus === 'overseas' ? 'Overseas (Non-Resident)' : d.billTo.taxStatus === 'sez_unit' ? 'SEZ Unit' : d.billTo.taxStatus === 'sez_developer' ? 'SEZ Developer' : 'Unregistered')}</div>` : ''}
         ${d.billTo.phone || d.billTo.email ? `<div class="party-contact">${[d.billTo.phone, d.billTo.email].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
       </div>
 

@@ -172,16 +172,27 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
 
   const availableParties = useMemo(() => {
     const serverItems = parties.data?.items ?? [];
-    return serverItems.map((item) => ({
-      id: item.id,
-      name: item.displayName || item.name || item.id,
-      company: (item as any).company || (item as any).legalName || '',
-      stateCode: (item as any).stateCode || (item as any).state || '',
-      country: (item as any).country || 'IN',
-      currency: (item as any).currency || 'INR',
-      taxStatus: (item as any).taxStatus || (item as any).tax_status || 'registered',
-      gstin: (item as any).gstin || (item as any).taxId || '',
-    }));
+    return serverItems.map((item) => {
+      const rawCode = String((item as any).stateCode || '').trim();
+      const rawState = String((item as any).state || '').trim();
+      const country = (item as any).country || 'IN';
+      const resolvedStateCode = country !== 'IN'
+        ? '96'
+        : (/^\d{2}$/.test(rawCode)
+            ? rawCode
+            : (Object.entries(GST_STATES).find(([, name]) => name.toLowerCase() === rawState.toLowerCase() || name.toLowerCase() === rawCode.toLowerCase())?.[0] || ''));
+      return {
+        id: item.id,
+        name: item.displayName || item.name || item.id,
+        company: (item as any).company || (item as any).legalName || '',
+        state: rawState,
+        stateCode: resolvedStateCode,
+        country,
+        currency: (item as any).currency || 'INR',
+        taxStatus: (item as any).taxStatus || (item as any).tax_status || 'registered',
+        gstin: (item as any).gstin || (item as any).taxId || '',
+      };
+    });
   }, [parties.data]);
 
   const availableProducts = useMemo<CatalogueProduct[]>(() => {
@@ -212,7 +223,11 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     setPartyType(String(q.partyType));
     setPartyId(String(q.partyId));
     setValidDays(String(q.validDays ?? 15));
-    setPos(String(q.placeOfSupply ?? ''));
+    const rawPos = String(q.placeOfSupply ?? '').trim();
+    const normPos = /^\d{2}$/.test(rawPos)
+      ? rawPos
+      : (Object.entries(GST_STATES).find(([, name]) => name.toLowerCase() === rawPos.toLowerCase())?.[0] || '');
+    setPos(normPos);
     if (q.currency) setDocCurrency(String(q.currency));
     if (q.exchangeRate) setExchangeRate(String(q.exchangeRate));
     setOverall(q.overallDiscountPct ? String(q.overallDiscountPct) : '');

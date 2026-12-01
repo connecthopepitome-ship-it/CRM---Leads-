@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { COUNTRY_LIST, GST_STATES } from '@ss/domain';
 import { ApiError, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { money, toPaise } from '../lib/format';
@@ -19,7 +20,10 @@ interface PresetLead {
   phone: string;
   email: string;
   company: string;
+  address: string;
   city: string;
+  stateCode: string;
+  country: string;
   pincode: string;
   expectedValue: string;
   notes: string;
@@ -33,7 +37,10 @@ const PRESET_LEADS: Record<string, PresetLead> = {
     phone: '9845123456',
     email: 'ananya.sharma@apextech.in',
     company: 'Apex Global Technologies Pvt Ltd',
+    address: 'MG Road, Central Business District',
     city: 'Bengaluru',
+    stateCode: '29',
+    country: 'IN',
     pincode: '560001',
     expectedValue: '350000',
     notes: 'Looking to migrate 45 sales reps from legacy spreadsheet system. Needs GST invoicing, role-based controls, and custom approval workflows. Decision expected by end of month.',
@@ -45,7 +52,10 @@ const PRESET_LEADS: Record<string, PresetLead> = {
     phone: '9822098765',
     email: 'rohan.mehra@bharatprecision.in',
     company: 'Bharat Precision Bearings Ltd',
+    address: 'MIDC Chinchwad Industrial Area',
     city: 'Pune',
+    stateCode: '27',
+    country: 'IN',
     pincode: '411019',
     expectedValue: '185000',
     notes: 'Referred by Deshmukh Mfg. Needs quotation for enterprise modules with WhatsApp delivery. Scheduled virtual product walk-through for Thursday.',
@@ -57,7 +67,10 @@ const PRESET_LEADS: Record<string, PresetLead> = {
     phone: '9740011223',
     email: 'siddharth@nairretail.com',
     company: 'Nair Modern Supermarkets',
+    address: 'Marine Drive, Ernakulam',
     city: 'Kochi',
+    stateCode: '32',
+    country: 'IN',
     pincode: '682001',
     expectedValue: '95000',
     notes: 'Evaluating for 4 supermarket branch locations. Focus on client credit terms, overdue tracking, and fast barcode/item quote generation.',
@@ -88,7 +101,11 @@ export default function LeadForm() {
     phone: '',
     email: '',
     company: '',
+    address: '',
     city: '',
+    state: '',
+    stateCode: '',
+    country: 'IN',
     pincode: '',
     territoryId: '',
     sourceId: '',
@@ -113,7 +130,11 @@ export default function LeadForm() {
         phone: l.phone ?? l.phoneRaw ?? '',
         email: l.email ?? '',
         company: l.company ?? '',
+        address: l.address ?? '',
         city: l.city ?? '',
+        state: l.state ?? '',
+        stateCode: l.stateCode ?? '',
+        country: l.country ?? 'IN',
         pincode: l.pincode ?? '',
         territoryId: (l as any).territoryId ?? '',
         sourceId: l.sourceId ?? (l as any).source ?? '',
@@ -141,7 +162,11 @@ export default function LeadForm() {
       phone: p.phone,
       email: p.email,
       company: p.company,
+      address: p.address,
       city: p.city,
+      state: GST_STATES[p.stateCode] || '',
+      stateCode: p.stateCode,
+      country: p.country,
       pincode: p.pincode,
       expectedValue: p.expectedValue,
       notes: p.notes,
@@ -160,7 +185,11 @@ export default function LeadForm() {
       phone: '',
       email: '',
       company: '',
+      address: '',
       city: '',
+      state: '',
+      stateCode: '',
+      country: 'IN',
       pincode: '',
       territoryId: '',
       sourceId: '',
@@ -197,18 +226,23 @@ export default function LeadForm() {
     const errs: Record<string, string> = {};
     if (!f.name.trim()) errs.name = 'Contact name is required.';
     if (!f.phone.trim() && !f.email.trim()) errs.phone = 'Add a phone number or email address.';
-    if (f.pincode && !/^\d{6}$/.test(f.pincode)) errs.pincode = 'Pincode must be 6 digits.';
+    if (f.country === 'IN' && f.pincode && !/^\d{6}$/.test(f.pincode)) errs.pincode = 'Pincode must be 6 digits.';
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
     setBusy(true);
     setFormError(null);
+    const resolvedState = f.country === 'IN' ? (GST_STATES[f.stateCode] || f.state || null) : (f.state || null);
     const body = {
       name: f.name,
       phone: f.phone || null,
       email: f.email || null,
       company: f.company || null,
+      address: f.address || null,
       city: f.city || null,
+      state: resolvedState,
+      stateCode: f.country === 'IN' ? (f.stateCode || null) : '96',
+      country: f.country || 'IN',
       pincode: f.pincode || null,
       territoryId: f.territoryId || null,
       tags: selectedTags,
@@ -454,6 +488,44 @@ export default function LeadForm() {
           </div>
 
           <div className="grid gap-4 p-5 sm:grid-cols-3">
+            <div className="sm:col-span-3">
+              <TextField
+                label="Address"
+                value={f.address}
+                onChange={set('address')}
+                placeholder="Street, building, area…"
+              />
+            </div>
+            <SelectField
+              label="Country"
+              value={f.country}
+              onChange={(e) => {
+                const country = e.target.value;
+                setActivePreset(null);
+                setF((x) => ({ ...x, country, stateCode: country === 'IN' ? x.stateCode : '', state: '' }));
+              }}
+              options={(COUNTRY_LIST || []).map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }))}
+            />
+            {f.country === 'IN' ? (
+              <SelectField
+                label="State"
+                value={f.stateCode}
+                onChange={(e) => {
+                  const code = e.target.value;
+                  setActivePreset(null);
+                  setF((x) => ({ ...x, stateCode: code, state: GST_STATES[code] || '' }));
+                }}
+                placeholder="Select state…"
+                options={Object.entries(GST_STATES).map(([v, l]) => ({ value: v, label: `${l} (${v})` }))}
+              />
+            ) : (
+              <TextField
+                label="State / Province"
+                value={f.state}
+                onChange={set('state')}
+                placeholder="e.g. Dubai"
+              />
+            )}
             <TextField
               label="City"
               value={f.city}
@@ -461,13 +533,13 @@ export default function LeadForm() {
               placeholder="e.g. Bengaluru"
             />
             <TextField
-              label="Pincode (6 Digits)"
-              inputMode="numeric"
+              label={f.country === 'IN' ? 'Pincode (6 Digits)' : 'Postal Code'}
+              inputMode={f.country === 'IN' ? 'numeric' : 'text'}
               value={f.pincode}
               onChange={set('pincode')}
               error={errors.pincode}
-              placeholder="e.g. 560001"
-              maxLength={6}
+              placeholder={f.country === 'IN' ? 'e.g. 560001' : 'Postal code'}
+              maxLength={f.country === 'IN' ? 6 : 16}
             />
             <SelectField
               label="Territory"
