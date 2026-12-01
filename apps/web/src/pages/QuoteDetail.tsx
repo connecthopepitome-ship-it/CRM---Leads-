@@ -78,6 +78,7 @@ export default function QuoteDetail() {
   const [onBehalf, setOnBehalf] = useState(false);
   const [pendingConvertAction, setPendingConvertAction] = useState<'order' | 'invoice' | null>(null);
   const [isConverting, setIsConverting] = useState(false);
+  const [gstinError, setGstinError] = useState<string | null>(null);
   const inv = ['quote', id];
 
   const send = useAction((channel: string) => post<{ status: string; number?: string; shareUrl?: string; waUrl?: string }>(`/quotes/${id}/send`, { channel }), [inv, ['sales']], (r) => {
@@ -110,7 +111,12 @@ export default function QuoteDetail() {
       nav(`/sales/invoices/${r.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ACCEPT_ON_BEHALF_NOTE_REQUIRED') setOnBehalf(true);
-      else errorToast(e);
+      else if (e instanceof ApiError && (e.code === 'COMPANY_GSTIN_REQUIRED' || String(e.message || '').includes('GSTIN'))) {
+        const detail = e.message && !/^company gstin required$/i.test(e.message)
+          ? e.message
+          : 'Your company GSTIN is missing or still using a placeholder. Please configure a valid GSTIN in Settings > Company before issuing a tax invoice.';
+        setGstinError(detail);
+      } else errorToast(e);
     }
   };
 
@@ -150,7 +156,11 @@ export default function QuoteDetail() {
         nav(`/sales/invoices/${invRes.id}`);
       }
     } catch (err: any) {
-      errorToast(err);
+      if (err instanceof ApiError && (err.code === 'COMPANY_GSTIN_REQUIRED' || String(err.message || '').includes('GSTIN'))) {
+        setGstinError(err.message || err.title || 'Company GSTIN is required in Settings > Company before issuing a tax invoice.');
+      } else {
+        errorToast(err);
+      }
     } finally {
       setIsConverting(false);
       setPendingConvertAction(null);
@@ -783,6 +793,20 @@ export default function QuoteDetail() {
           </div>
         </Dialog>
       )}
+
+      <Dialog
+        open={!!gstinError}
+        onClose={() => setGstinError(null)}
+        title="Company GSTIN Required"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setGstinError(null)}>Cancel</Button>
+            <Button onClick={() => { setGstinError(null); nav('/settings/company'); }}>Go to Settings &gt; Company</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700">{gstinError}</p>
+      </Dialog>
     </div>
   );
 }

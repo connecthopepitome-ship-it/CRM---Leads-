@@ -53,6 +53,7 @@ export interface DocParty {
   company?: string | null;
   address?: string | null;
   city?: string | null;
+  pincode?: string | null;
   state?: string | null;
   stateCode?: string | null;
   country?: string | null;
@@ -648,13 +649,28 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
         <div class="party-name">${esc(d.billTo.name)}</div>
         ${d.billTo.company && d.billTo.company !== d.billTo.name ? `<div class="party-company">${esc(d.billTo.company)}</div>` : ''}
         ${(() => {
-          const baseAddr = (d.billTo.address || [d.billTo.city, d.billTo.country].filter(Boolean).join(', ') || 'Address on file').trim();
-          const stName = d.billTo.state || (d.billTo.stateCode && GST_STATES[d.billTo.stateCode]) || '';
-          const stCode = d.billTo.stateCode || '';
-          const stLabel = stName ? (stCode && stCode !== '96' ? `${stName} (${stCode})` : stName) : (stCode && stCode !== '96' ? `State Code (${stCode})` : '');
-          const needsState = stLabel && !baseAddr.toLowerCase().includes(stName.toLowerCase());
-          const fullAddr = needsState ? `${baseAddr}\n${stLabel}` : baseAddr;
-          return `<div class="party-address">${nl2br(fullAddr)}</div>`;
+          const formatPartyAddress = (p: DocParty, fallback: string) => {
+            const rawAddr = (p.address || '').trim();
+            const lowerAddr = rawAddr.toLowerCase();
+            const lines: string[] = [];
+            if (rawAddr && lowerAddr !== 'address on file') lines.push(rawAddr);
+            const cityPart = (p.city || '').trim();
+            const pinPart = (p.pincode || '').trim();
+            const cityMissing = cityPart && !lowerAddr.includes(cityPart.toLowerCase());
+            const pinMissing = pinPart && !lowerAddr.includes(pinPart.toLowerCase());
+            const cityPin = [cityMissing ? cityPart : '', pinMissing ? pinPart : ''].filter(Boolean).join(' ');
+            if (cityPin) lines.push(cityPin);
+            const stName = p.state || (p.stateCode && GST_STATES[p.stateCode]) || '';
+            const stCode = p.stateCode || '';
+            const stLabel = stName ? (stCode && stCode !== '96' ? `${stName} (${stCode})` : stName) : (stCode && stCode !== '96' ? `State Code (${stCode})` : '');
+            const countryLabel = p.country === 'IN' ? 'India' : (p.country === 'AE' ? 'UAE' : (p.country || ''));
+            const stMissing = stLabel && !lowerAddr.includes(stName.toLowerCase());
+            const countryMissing = countryLabel && !lowerAddr.includes(countryLabel.toLowerCase());
+            const regionLine = [stMissing ? stLabel : '', countryMissing ? countryLabel : ''].filter(Boolean).join(', ');
+            if (regionLine) lines.push(regionLine);
+            return lines.join('\n') || fallback;
+          };
+          return `<div class="party-address">${nl2br(formatPartyAddress(d.billTo, 'Address on file'))}</div>`;
         })()}
         ${d.billTo.gstin ? `<div class="party-gst font-mono"><b>GSTIN:</b> ${esc(d.billTo.gstin)}</div>` : ''}
         ${d.billTo.trn ? `<div class="party-gst font-mono"><b>TRN:</b> ${esc(d.billTo.trn)}</div>` : ''}
@@ -670,7 +686,28 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
         <div class="meta-card">
           <div class="card-tag">Ship To / Delivery Destination</div>
           <div class="party-name">${esc(d.shipTo.name)}</div>
-          <div class="party-address">${nl2br(d.shipTo.address || [d.shipTo.city, d.shipTo.state, d.shipTo.country].filter(Boolean).join(', ') || 'Same as billing address')}</div>
+          ${(() => {
+            const p = d.shipTo!;
+            const rawAddr = (p.address || '').trim();
+            const lowerAddr = rawAddr.toLowerCase();
+            const lines: string[] = [];
+            if (rawAddr && lowerAddr !== 'address on file') lines.push(rawAddr);
+            const cityPart = (p.city || '').trim();
+            const pinPart = (p.pincode || '').trim();
+            const cityMissing = cityPart && !lowerAddr.includes(cityPart.toLowerCase());
+            const pinMissing = pinPart && !lowerAddr.includes(pinPart.toLowerCase());
+            const cityPin = [cityMissing ? cityPart : '', pinMissing ? pinPart : ''].filter(Boolean).join(' ');
+            if (cityPin) lines.push(cityPin);
+            const stName = p.state || (p.stateCode && GST_STATES[p.stateCode]) || '';
+            const stCode = p.stateCode || '';
+            const stLabel = stName ? (stCode && stCode !== '96' ? `${stName} (${stCode})` : stName) : (stCode && stCode !== '96' ? `State Code (${stCode})` : '');
+            const countryLabel = p.country === 'IN' ? 'India' : (p.country === 'AE' ? 'UAE' : (p.country || ''));
+            const stMissing = stLabel && !lowerAddr.includes(stName.toLowerCase());
+            const countryMissing = countryLabel && !lowerAddr.includes(countryLabel.toLowerCase());
+            const regionLine = [stMissing ? stLabel : '', countryMissing ? countryLabel : ''].filter(Boolean).join(', ');
+            if (regionLine) lines.push(regionLine);
+            return `<div class="party-address">${nl2br(lines.join('\n') || 'Same as billing address')}</div>`;
+          })()}
           ${d.shipTo.gstin ? `<div class="party-gst font-mono"><b>GSTIN:</b> ${esc(d.shipTo.gstin)}</div>` : ''}
           ${d.shipTo.trn ? `<div class="party-gst font-mono"><b>TRN:</b> ${esc(d.shipTo.trn)}</div>` : ''}
         </div>

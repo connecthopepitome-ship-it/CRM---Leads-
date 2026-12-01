@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ORDER_TRANSITIONS } from '@ss/domain';
-import { get, post } from '../lib/api';
+import { ApiError, get, post } from '../lib/api';
 import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
 import { date, money } from '../lib/format';
@@ -11,6 +11,7 @@ import { useAction } from '../features/hooks';
 import { DocPreview } from '../features/DocPreview';
 import { downloadDocPdf, sharePdfViaWhatsApp } from '../lib/pdfShare';
 import { Badge, Banner, Button, Card, Dialog, EmptyState, ErrorState, Field, KeyValue, LinkButton, PageHeader, SelectField, Skeleton, Table, Textarea, cx, toast } from '../ui';
+import { errorToast } from '../ui/toast';
 
 interface OrderLine { id: string; kind?: string; description: string; qty: number; invoicedQty?: number; pendingQty: number; unit?: string }
 interface Order {
@@ -37,12 +38,31 @@ export default function OrderDetail() {
   const q = useQuery({ queryKey: ['order', id], queryFn: () => get<Order>(`/orders/${id}`), enabled: Boolean(id && id !== 'undefined') });
   const [next, setNext] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [gstinError, setGstinError] = useState<string | null>(null);
+  const [creatingInv, setCreatingInv] = useState(false);
   const setStatus = useAction(() => post(`/orders/${id}/status`, { status: next, reason: reason || null }), [['order', id], ['sales']], () => {
     toast(`Order ${LABEL[next ?? ''] ?? 'updated'}`);
     setNext(null);
     setReason('');
   });
-  const invoice = useAction(() => post<{ id: string }>('/invoices', { type: cfg?.gstRegistered === false ? 'bill_of_supply' : 'tax_invoice', orderId: id }), [['order', id], ['sales']], (r) => nav(`/sales/invoices/${r.id}`));
+  const handleCreateInvoice = async () => {
+    setCreatingInv(true);
+    try {
+      const r = await post<{ id: string }>(`/orders/${id}/create-invoice`, {});
+      nav(`/sales/invoices/${r.id}`);
+    } catch (e: any) {
+      if (e instanceof ApiError && (e.code === 'COMPANY_GSTIN_REQUIRED' || String(e.message || '').includes('GSTIN'))) {
+        const detail = e.message && !/^company gstin required$/i.test(e.message)
+          ? e.message
+          : 'Your company GSTIN is missing or still using a placeholder. Please configure a valid GSTIN in Settings > Company before issuing a tax invoice.';
+        setGstinError(detail);
+      } else {
+        errorToast(e);
+      }
+    } finally {
+      setCreatingInv(false);
+    }
+  };
 
   const openPdf = () => {
     window.open(`/api/v1/documents/order/${id}/pdf`, '_blank', 'noopener');
@@ -88,7 +108,7 @@ export default function OrderDetail() {
         </Button>
         <Button variant="secondary" onClick={() => void handleDownloadPdf()}>Download PDF</Button>
         <Button variant="secondary" onClick={openPdf}>Print PDF</Button>
-        {pending && perm('invoice:create') && !['cancelled', 'closed', 'on_hold'].includes(o.status) && <Button busy={invoice.isPending} onClick={() => invoice.mutate(undefined)}>Create invoice for pending items</Button>}
+        {pending && perm('invoice:create') && !['cancelled', 'closed', 'on_hold'].includes(o.status) && <Button busy={creatingInv} onClick={() => void handleCreateInvoice()}>Create invoice for pending items</Button>}
         {perm('order:status') && moves.length > 0 && <Button variant="secondary" onClick={() => setNext(moves[0]!)}>Change status</Button>}
       </>} />
       <div className="grid gap-4 lg:grid-cols-3 w-full min-w-0 max-w-full">
@@ -198,6 +218,19 @@ export default function OrderDetail() {
           <SelectField label="New status" value={next ?? ''} onChange={(e) => setNext(e.target.value)} options={moves.map((m) => ({ value: m, label: LABEL[m] ?? m }))} />
           {next === 'cancelled' && <Field label="Reason" required>{(fid) => <Textarea id={fid} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>}
         </div>
+      </Dialog>
+      <Dialog
+        open={!!gstinError}
+        onClose={() => setGstinError(null)}
+        title="Company GSTIN Required"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setGstinError(null)}>Cancel</Button>
+            <Button onClick={() => { setGstinError(null); nav('/settings/company'); }}>Go to Settings &gt; Company</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-700">{gstinError}</p>
       </Dialog>
     </>
   );

@@ -553,7 +553,7 @@ function buildPartyBillingFields(partyDetails: any, fallbackStateCode = '29') {
     extra = partyDetails?.data_json
       ? (typeof partyDetails.data_json === 'string' ? JSON.parse(partyDetails.data_json) : partyDetails.data_json)
       : {};
-  } catch {}
+  } catch { }
   const country = (partyDetails?.country || extra.country || 'IN').trim().toUpperCase();
   const gstin = partyDetails?.gstin || null;
   const trn = partyDetails?.tax_id || extra.taxId || null;
@@ -566,8 +566,10 @@ function buildPartyBillingFields(partyDetails: any, fallbackStateCode = '29') {
     ? (rawState || '')
     : (rawState || (stateCode && GST_STATE_CODE_MAP[stateCode]) || '');
   const taxStatus = partyDetails?.tax_status || extra.taxStatus || (country !== 'IN' ? 'overseas' : (gstin ? 'registered' : 'unregistered'));
-  const address = partyDetails?.billingAddress || partyDetails?.billing_address || partyDetails?.address || extra.billing?.line1 || (partyDetails?.city ? `${partyDetails.city}${partyDetails.pincode ? ' - ' + partyDetails.pincode : ''}` : 'Address on file');
-  return { country, gstin, trn: country === 'AE' ? trn : null, taxId: country !== 'IN' && country !== 'AE' ? trn : null, state, stateCode, taxStatus, address };
+  const city = partyDetails?.city || extra.billing?.city || extra.addresses?.[0]?.city || null;
+  const pincode = partyDetails?.pincode || extra.pincode || extra.billing?.pincode || extra.addresses?.[0]?.pincode || null;
+  const address = partyDetails?.billingAddress || partyDetails?.billing_address || partyDetails?.address || extra.billing?.line1 || (city ? `${city}${pincode ? ' - ' + pincode : ''}` : 'Address on file');
+  return { country, gstin, trn: country === 'AE' ? trn : null, taxId: country !== 'IN' && country !== 'AE' ? trn : null, state, stateCode, taxStatus, city, pincode, address };
 }
 
 async function getNextCustomerCode(db?: D1DatabaseLike): Promise<string> {
@@ -669,7 +671,7 @@ async function getSystemMode(db?: D1DatabaseLike): Promise<'solo' | 'team'> {
         const parsed = JSON.parse(row.value_json);
         if (parsed.mode === 'team' || parsed.mode === 'solo') return parsed.mode;
       }
-    } catch {}
+    } catch { }
   }
   return 'solo';
 }
@@ -693,7 +695,7 @@ async function getAuthUser(request: Request, db?: D1DatabaseLike): Promise<{ id:
             teamId: u.team_id || null,
           };
         }
-      } catch {}
+      } catch { }
     }
     return {
       id: 'u_admin',
@@ -723,7 +725,7 @@ async function getAuthUser(request: Request, db?: D1DatabaseLike): Promise<{ id:
             teamId: u.team_id || null,
           };
         }
-      } catch {}
+      } catch { }
     }
   }
 
@@ -830,7 +832,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const sp = JSON.parse(sRow.value_json);
           salesExecCanCreateProductsDirectly = Boolean(sp?.salesExecCanCreateProductsDirectly);
         }
-      } catch {}
+      } catch { }
     }
     return jsonRes({
       clientName: 'CRMH',
@@ -904,7 +906,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(userRow.id).run();
-        } catch {}
+        } catch { }
       }
 
       const token = `ss_tok_${userRow.id}_${Date.now()}`;
@@ -1056,7 +1058,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           for (const m of masterRows || []) mMap[`${(m as any).type}:${(m as any).id}`] = (m as any).name;
           const items = (results || []).map((r: any) => {
             let extra: any = {};
-            try { extra = r.data_json ? JSON.parse(r.data_json) : {}; } catch {}
+            try { extra = r.data_json ? JSON.parse(r.data_json) : {}; } catch { }
             return {
               id: r.id,
               name: r.name,
@@ -1417,7 +1419,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const phone = lead.phone || null;
       const email = lead.email || null;
       let leadExtra: any = {};
-      try { leadExtra = lead.data_json ? JSON.parse(lead.data_json) : {}; } catch {}
+      try { leadExtra = lead.data_json ? JSON.parse(lead.data_json) : {}; } catch { }
 
       const country = (body.country || lead.country || leadExtra.country || 'IN').trim().toUpperCase();
       const city = (lead.city || '').trim() || null;
@@ -1575,7 +1577,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const row: any = leadResults?.[0];
           if (row) {
             let extra: any = {};
-            try { extra = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
+            try { extra = row.data_json ? JSON.parse(row.data_json) : {}; } catch { }
             const { results: mRows } = await db.prepare("SELECT id, type, name FROM masters WHERE type IN ('leadSources', 'products', 'territories') AND id IN (?, ?, ?)").bind(row.source_id || '', row.interest_product_id || '', extra.territoryId || '').all();
             const mMap: Record<string, string> = {};
             for (const m of mRows || []) mMap[`${(m as any).type}:${(m as any).id}`] = (m as any).name;
@@ -1656,7 +1658,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           }
 
           let existingData: any = {};
-          try { existingData = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
+          try { existingData = row.data_json ? JSON.parse(row.data_json) : {}; } catch { }
           const territoryId = body.territoryId !== undefined ? body.territoryId : existingData.territoryId ?? null;
           const tags = body.tags !== undefined ? body.tags : existingData.tags ?? [];
           const city = body.city !== undefined ? body.city : row.city;
@@ -1876,13 +1878,13 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const contacts = Array.isArray(body.contacts) && body.contacts.length > 0
         ? body.contacts
         : (phone || email || contactName ? [{
-            id: 'cnt-' + Date.now(),
-            name: contactName,
-            email,
-            phone,
-            designation,
-            isPrimary: true,
-          }] : []);
+          id: 'cnt-' + Date.now(),
+          name: contactName,
+          email,
+          phone,
+          designation,
+          isPrimary: true,
+        }] : []);
 
       const newCust = {
         id,
@@ -2221,7 +2223,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               tags: Array.isArray(data.tags) ? data.tags : [],
             };
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!cust) return jsonRes({ title: 'Customer not found', status: 404, code: 'NOT_FOUND' }, 404);
 
@@ -2252,7 +2254,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const cnRows = await db.prepare("SELECT amount, status FROM credit_notes WHERE customer_id = ? AND status = 'active' AND deleted_at IS NULL").bind(id).all();
           const totalCredits = (cnRows?.results || []).reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0);
           (cust as any)._totalCredits = totalCredits;
-        } catch (e) {}
+        } catch (e) { }
       }
       const totalCredits = (cust as any)._totalCredits || 0;
       const totalSales = custInvoices.filter((i) => i.status !== 'cancelled').reduce((sum, inv) => sum + (inv.totals?.grandTotal || inv.grand_total || 0), 0);
@@ -2317,7 +2319,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               teamId: row.team_id || null,
             });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       const memCust = memoryStore.customers.find((c) => c.id === id);
       if (!memCust) return jsonRes({ title: 'Customer not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -2351,7 +2353,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           }
 
           let existingData: any = {};
-          try { existingData = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
+          try { existingData = row.data_json ? JSON.parse(row.data_json) : {}; } catch { }
           let address = billingAddress || row.address;
           let city = row.city;
           let state = row.state;
@@ -2456,7 +2458,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT id, display_name, legal_name, country, currency, tax_status, tax_id, state, gstin FROM customers WHERE id = ? AND deleted_at IS NULL').bind(pId).all();
             cust = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!cust) cust = memoryStore.customers.find((c) => c.id === pId);
         if (!cust) {
@@ -2472,7 +2474,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT id, name, company FROM leads WHERE id = ? AND deleted_at IS NULL').bind(pId).all();
             ld = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!ld) ld = memoryStore.leads.find((l) => l.id === pId);
         if (!ld) {
@@ -2489,7 +2491,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             try {
               const { results } = await db.prepare('SELECT display_name, legal_name FROM customers WHERE id = ?').bind(pId).all();
               if (results?.[0]) resolvedPartyName = (results[0] as any).display_name || (results[0] as any).legal_name;
-            } catch (e) {}
+            } catch (e) { }
           }
           if (!resolvedPartyName) {
             const c = memoryStore.customers.find((cust) => cust.id === pId);
@@ -2500,7 +2502,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             try {
               const { results } = await db.prepare('SELECT name, company FROM leads WHERE id = ?').bind(pId).all();
               if (results?.[0]) resolvedPartyName = (results[0] as any).name;
-            } catch (e) {}
+            } catch (e) { }
           }
           if (!resolvedPartyName) {
             const l = memoryStore.leads.find((ld) => ld.id === pId);
@@ -2632,7 +2634,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       try {
         const { results } = await db.prepare('SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL').bind(qid).all();
         qt = results?.[0];
-      } catch (e) {}
+      } catch (e) { }
     }
     const memQt = memoryStore.quotes.find((q) => q.id === qid);
     const displayNumber = qt?.display_number || memQt?.displayNumber || 'QT/26-27/0001';
@@ -2640,7 +2642,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     if (db) {
       try {
         await db.prepare("UPDATE quotes SET status = 'sent', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(qid).run();
-      } catch (e) {}
+      } catch (e) { }
     }
     if (memQt) memQt.status = 'sent';
 
@@ -2661,7 +2663,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     if (db) {
       try {
         await db.prepare("UPDATE quotes SET status = 'accepted', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(qid).run();
-      } catch (e) {}
+      } catch (e) { }
     }
     const memQt = memoryStore.quotes.find((q) => q.id === qid);
     if (memQt) memQt.status = 'accepted';
@@ -2674,7 +2676,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     if (db) {
       try {
         await db.prepare("UPDATE quotes SET status = 'rejected', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(qid).run();
-      } catch (e) {}
+      } catch (e) { }
     }
     const memQt = memoryStore.quotes.find((q) => q.id === qid);
     if (memQt) memQt.status = 'rejected';
@@ -2689,7 +2691,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     if (db) {
       try {
         await db.prepare('UPDATE quotes SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(newStatus, qid).run();
-      } catch (e) {}
+      } catch (e) { }
     }
     const memQt = memoryStore.quotes.find((q) => q.id === qid);
     if (memQt) memQt.status = newStatus;
@@ -2704,7 +2706,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       try {
         const { results } = await db.prepare('SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL').bind(qid).all();
         qt = results?.[0];
-      } catch (e) {}
+      } catch (e) { }
     }
     const memQt = memoryStore.quotes.find((q) => q.id === qid);
     const baseQt = memQt || (qt ? { ...qt, totals: JSON.parse(qt.data_json || '{}').totals, lines: JSON.parse(qt.data_json || '{}').lines } : null);
@@ -2748,7 +2750,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             baseGrandTotal: r.base_grand_total || d.baseGrandTotal || r.grand_total,
           };
         }
-      } catch (e) {}
+      } catch (e) { }
     }
     if (!qt) qt = memoryStore.quotes.find((q) => q.id === qid);
     if (!qt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -2769,7 +2771,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT customer_id FROM leads WHERE id = ?').bind(qt.partyId).all();
             leadRow = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (leadRow?.customer_id) {
           customerId = leadRow.customer_id;
@@ -2791,7 +2793,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           custRow = results[0];
           customerName = custRow.display_name || custRow.legal_name || customerName;
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const nextOrdNum = await getNextDocNumber(db, 'orders', 'number', 'SO/26-27/');
@@ -2931,7 +2933,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             title: d.title,
           };
         }
-      } catch (e) {}
+      } catch (e) { }
     }
     if (!qt) qt = memoryStore.quotes.find((q) => q.id === qid);
     if (!qt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -2950,7 +2952,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         if (existingOrd && existingOrd.length > 0) {
           return jsonRes({ title: 'Quotation already has a sales order or invoice', status: 422, code: 'QUOTE_ALREADY_ORDERED', message: 'Quotation already has a sales order or invoice' }, 422);
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const reqBody = (await request.json().catch(() => ({}))) as any;
@@ -2964,7 +2966,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT customer_id FROM leads WHERE id = ?').bind(qt.partyId).all();
             leadRow = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (leadRow?.customer_id) {
           customerId = leadRow.customer_id;
@@ -2986,7 +2988,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           custRow = results[0];
           customerName = custRow.display_name || custRow.legal_name || customerName;
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const nextInvNum = await getNextDocNumber(db, 'invoices', 'number', 'INV/26-27/');
@@ -3132,7 +3134,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare('UPDATE quotes SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?').bind(qid).run();
-        } catch (e) {}
+        } catch (e) { }
       }
       const idx = memoryStore.quotes.findIndex((q) => q.id === qid);
       if (idx !== -1) memoryStore.quotes.splice(idx, 1);
@@ -3167,7 +3169,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                   invoiceNumber = (invRows[0] as any).number;
                 }
               }
-            } catch (e) {}
+            } catch (e) { }
 
             return jsonRes({
               id: r.id,
@@ -3207,7 +3209,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               isLatest: true,
             });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       const memQt = memoryStore.quotes.find((q) => q.id === qid);
       if (!memQt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -3221,7 +3223,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL').bind(qid).all();
           existingQt = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!existingQt) existingQt = memoryStore.quotes.find((q) => q.id === qid);
       if (!existingQt) return jsonRes({ title: 'Quotation not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -3240,7 +3242,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const { results } = await db.prepare('SELECT display_name, legal_name, country, currency, tax_status, tax_id, state, gstin FROM customers WHERE id = ?').bind(pId).all();
           customerCust = results?.[0];
           if (customerCust?.gstin && /^\d{2}/.test(customerCust.gstin)) custStateCode = customerCust.gstin.slice(0, 2);
-        } catch (e) {}
+        } catch (e) { }
       }
 
       const posResult = determinePlaceOfSupply(
@@ -3367,6 +3369,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                 totals: d.totals || { grandTotal: r.grand_total },
                 lines: d.lines || [],
                 invoices: d.invoices || [],
+                placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
                 version: r.version,
                 currency: r.currency || d.currency || 'INR',
                 exchangeRate: r.exchange_rate || d.exchangeRate || 1,
@@ -3375,7 +3378,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             });
             return jsonRes({ items, nextCursor: null });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       return jsonRes({ items: memoryStore.orders, nextCursor: null });
     }
@@ -3408,7 +3411,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT display_name, legal_name, country, currency, tax_status, tax_id, state, gstin FROM customers WHERE id = ? AND deleted_at IS NULL').bind(customerId).all();
           validCust = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!validCust) validCust = memoryStore.customers.find((cust) => cust.id === customerId);
       if (!validCust) {
@@ -3566,7 +3569,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             baseGrandTotal: r.base_grand_total || d.baseGrandTotal || r.grand_total,
           };
         }
-      } catch (e) {}
+      } catch (e) { }
     }
     if (!ord) ord = memoryStore.orders.find((o) => o.id === oid);
     if (!ord) return jsonRes({ title: 'Order not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -3580,7 +3583,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       try {
         const { results: invRows } = await db.prepare("SELECT count(*) as count FROM invoices WHERE order_id = ? AND status != 'cancelled' AND deleted_at IS NULL").bind(oid).all();
         activeInvoicesCount = Number((invRows?.[0] as any)?.count || 0);
-      } catch (e) {}
+      } catch (e) { }
     }
     const nonHeadingLines = (ord.lines || []).filter((l: any) => l.kind !== 'heading');
     const hasPending = nonHeadingLines.length > 0 && nonHeadingLines.some((l: any) => (l.pendingQty !== undefined ? l.pendingQty > 0 : (activeInvoicesCount === 0 && l.qty > 0)));
@@ -3605,12 +3608,12 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
     // Look up quoteId and quoteNumber from order
     let linkedQuoteId = ord.quoteId || null;
-    let linkedQuoteNumber = null;
-    if (linkedQuoteId && db) {
+    let linkedQuoteNumber = ord.quoteNumber || null;
+    if (linkedQuoteId && !linkedQuoteNumber && db) {
       try {
         const { results: qRows } = await db.prepare('SELECT display_number FROM quotes WHERE id = ?').bind(linkedQuoteId).all();
         if (qRows?.[0]) linkedQuoteNumber = (qRows[0] as any).display_number;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const docCurrency = ord.currency || 'INR';
@@ -3747,7 +3750,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results: activeInvRows } = await db.prepare("SELECT id, number, status FROM invoices WHERE order_id = ? AND status != 'cancelled' AND deleted_at IS NULL").bind(oid).all();
             activeInvoices = activeInvRows || [];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (activeInvoices.length > 0) {
           return jsonRes({
@@ -3763,7 +3766,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare('UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextStatus, oid).run();
-        } catch (e) {}
+        } catch (e) { }
       }
       const memOrd = memoryStore.orders.find((o) => o.id === oid);
       if (memOrd) memOrd.status = nextStatus;
@@ -3784,7 +3787,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results: activeInvRows } = await db.prepare("SELECT id, number, status FROM invoices WHERE order_id = ? AND status != 'cancelled' AND deleted_at IS NULL").bind(oid).all();
           activeInvoices = activeInvRows || [];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (activeInvoices.length > 0) {
         return jsonRes({
@@ -3801,7 +3804,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results: oRows } = await db.prepare('SELECT status FROM orders WHERE id = ?').bind(oid).all();
           if (oRows?.[0]) ordStatus = (oRows[0] as any).status;
-        } catch (e) {}
+        } catch (e) { }
       } else {
         const memOrd = memoryStore.orders.find((o) => o.id === oid);
         if (memOrd) ordStatus = memOrd.status;
@@ -3812,7 +3815,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         if (db) {
           try {
             await db.prepare("UPDATE orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(oid).run();
-          } catch (e) {}
+          } catch (e) { }
         }
         const memOrd = memoryStore.orders.find((o) => o.id === oid);
         if (memOrd) memOrd.status = 'cancelled';
@@ -3823,7 +3826,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare('UPDATE orders SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?').bind(oid).run();
-        } catch (e) {}
+        } catch (e) { }
       }
       const idx = memoryStore.orders.findIndex((o) => o.id === oid);
       if (idx !== -1) memoryStore.orders.splice(idx, 1);
@@ -3851,7 +3854,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                   balanceDue: inv.balance_due,
                 }));
               }
-            } catch (e) {}
+            } catch (e) { }
 
             const ordLines = (d.lines || []).map((l: any) => {
               if (l.kind === 'heading') return l;
@@ -3871,17 +3874,23 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               customerId: r.customer_id,
               customerName: r.customer_name,
               quoteId: r.quote_id,
+              quoteNumber: d.quoteNumber || null,
               status,
               date: r.date,
               expectedDelivery: r.expected_delivery,
               totals: d.totals || { grandTotal: r.grand_total },
+              baseTotals: d.baseTotals || null,
+              placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+              currency: r.currency || d.currency || 'INR',
+              exchangeRate: r.exchange_rate || d.exchangeRate || 1,
+              treatment: d.treatment || null,
               lines: ordLines,
               invoices: liveInvoices,
               invoicedPct,
               version: r.version,
             });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       const memOrd = memoryStore.orders.find((o) => o.id === oid);
       if (!memOrd) return jsonRes({ title: 'Order not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -3927,7 +3936,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             });
             return jsonRes({ items: invItems, nextCursor: null });
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       // Reconcile payment allocations
@@ -3968,9 +3977,17 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             if (results?.[0]) {
               const r: any = results[0];
               const d = r.data_json ? JSON.parse(r.data_json) : {};
-              ord = { customerId: r.customer_id, customerName: r.customer_name, totals: d.totals || { grandTotal: r.grand_total }, lines: d.lines || [] };
+              ord = {
+                customerId: r.customer_id,
+                customerName: r.customer_name,
+                totals: d.totals || { grandTotal: r.grand_total },
+                lines: d.lines || [],
+                placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+                currency: r.currency || d.currency || null,
+                exchangeRate: r.exchange_rate || d.exchangeRate || null,
+              };
             }
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!ord) ord = memoryStore.orders.find((o) => o.id === body.orderId);
         if (ord) {
@@ -3978,6 +3995,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           customerName = ord.customerName;
           lines = ord.lines;
           totals = ord.totals;
+          if (!body.placeOfSupply && (ord as any).placeOfSupply) body.placeOfSupply = (ord as any).placeOfSupply;
+          if (!body.currency && (ord as any).currency) body.currency = (ord as any).currency;
+          if (!body.exchangeRate && (ord as any).exchangeRate) body.exchangeRate = (ord as any).exchangeRate;
         }
       }
 
@@ -4008,7 +4028,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const resolved = resolveStateAndCode(body.placeOfSupply || validInvCust.state || cd.billing?.state, cd.stateCode || cd.billing?.stateCode, validInvCust.gstin);
             custStateCode = resolved.code;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!validInvCust) validInvCust = memoryStore.customers.find((cust) => cust.id === customerId);
       if (!validInvCust) {
@@ -4187,14 +4207,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             branch: b.branch || bank.branch,
           };
         }
-      } catch {}
+      } catch { }
     }
 
     const uri = `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(payeeName)}&am=${(amount / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(inv.number || '')}`;
     let qrSvg: string | null = null;
     try {
       qrSvg = await upiQrSvg(uri);
-    } catch {}
+    } catch { }
 
     return jsonRes({ uri, vpa, payeeName, amount, qrSvg, paid, bank });
   }
@@ -4210,7 +4230,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL').bind(invId).all();
           inv = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!inv) inv = memoryStore.invoices.find((i) => i.id === invId);
 
@@ -4227,7 +4247,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (db) {
         try {
           await db.prepare('UPDATE invoices SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?').bind(invId).run();
-        } catch (e) {}
+        } catch (e) { }
       }
       const idx = memoryStore.invoices.findIndex((i) => i.id === invId);
       if (idx !== -1) memoryStore.invoices.splice(idx, 1);
@@ -4279,7 +4299,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             };
             return jsonRes(inv);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!inv) inv = memoryStore.invoices.find((i) => i.id === invId);
       if (!inv) return jsonRes({ title: 'Invoice not found', status: 404, code: 'NOT_FOUND' }, 404);
@@ -4343,7 +4363,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     try {
       const invData = inv.data_json ? JSON.parse(inv.data_json) : {};
       invTotals = invData.totals || {};
-    } catch {}
+    } catch { }
 
     const invTaxable = Number(invTotals.taxable ?? 0) || Math.round(grandTotal / 1.18);
     const invCgst = Number(invTotals.cgst ?? 0);
@@ -4490,7 +4510,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     batchQueries.push(db.prepare('DELETE FROM allocations WHERE payment_id = ?').bind(pid));
 
     let payData: any = {};
-    try { payData = pay.data_json ? JSON.parse(pay.data_json) : {}; } catch {}
+    try { payData = pay.data_json ? JSON.parse(pay.data_json) : {}; } catch { }
     payData.reversal = {
       reason,
       byName: authUser?.fullName || 'Owner Admin',
@@ -5031,16 +5051,16 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                 const pid = ln?.productId || ln?.itemId;
                 if (pid) usageCounts[pid] = (usageCounts[pid] || 0) + 1;
               }
-            } catch {}
+            } catch { }
           }
-        } catch {}
+        } catch { }
       }
 
       let items = (results || []).map((r: any) => {
         let d: any = {};
         try {
           d = r.data_json ? JSON.parse(r.data_json) : {};
-        } catch {}
+        } catch { }
         return {
           id: r.id,
           key: r.key || r.id,
@@ -5096,7 +5116,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         const [type, id] = decoded.split(':');
         return { type, id };
       }
-    } catch (e) {}
+    } catch (e) { }
     return null;
   }
 
@@ -5110,7 +5130,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       try {
         const { results: pRows } = await db.prepare("SELECT id, name FROM masters WHERE type = 'products'").all();
         for (const pr of pRows || []) productNameMap[(pr as any).id] = (pr as any).name;
-      } catch {}
+      } catch { }
     }
     const mapDocLines = (rawLines: any[]) => rawLines.map((l: any) => {
       const pid = l.productId || l.itemId || null;
@@ -5138,7 +5158,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL').bind(id).all();
           q = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!q) q = memoryStore.quotes.find((item) => item.id === id);
       if (!q) return null;
@@ -5154,7 +5174,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(partyId).all();
             partyDetails = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!partyDetails) partyDetails = memoryStore.customers.find((c) => c.id === partyId);
       } else if (partyType === 'lead' && partyId) {
@@ -5162,7 +5182,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM leads WHERE id = ?').bind(partyId).all();
             partyDetails = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!partyDetails) partyDetails = memoryStore.leads.find((l) => l.id === partyId);
       }
@@ -5204,6 +5224,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           name: billToName,
           company: billToCompany,
           address: partyBilling.address,
+          city: partyBilling.city,
+          pincode: partyBilling.pincode,
           state: partyBilling.state,
           stateCode: partyBilling.stateCode,
           country: partyBilling.country,
@@ -5243,7 +5265,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL').bind(id).all();
           o = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!o) o = memoryStore.orders.find((item) => item.id === id);
       if (!o) return null;
@@ -5258,7 +5280,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customerId).all();
             customer = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!customer) customer = memoryStore.customers.find((c) => c.id === customerId);
       }
@@ -5304,6 +5326,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           name: billToName,
           company: billToCompany,
           address: custBilling.address,
+          city: custBilling.city,
+          pincode: custBilling.pincode,
           state: custBilling.state,
           stateCode: custBilling.stateCode,
           country: custBilling.country,
@@ -5340,7 +5364,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL').bind(id).all();
           inv = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!inv) inv = memoryStore.invoices.find((item) => item.id === id);
       if (!inv) return null;
@@ -5355,7 +5379,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customerId).all();
             customer = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!customer) customer = memoryStore.customers.find((c) => c.id === customerId);
       }
@@ -5413,6 +5437,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           name: billToName,
           company: billToCompany,
           address: custBilling.address,
+          city: custBilling.city,
+          pincode: custBilling.pincode,
           state: custBilling.state,
           stateCode: custBilling.stateCode,
           country: custBilling.country,
@@ -5482,7 +5508,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                   };
                 }
               }
-            } catch {}
+            } catch { }
           }
           return {
             balance: balanceDue,
@@ -5506,7 +5532,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                 const t = JSON.parse(match.data_json);
                 if (t.text) return t.text;
               }
-            } catch {}
+            } catch { }
           }
           return '1. Payment is strictly due by the due date specified on this invoice.\n2. Please mention invoice number when remitting payments.\n3. Governed by company standard terms.';
         })(),
@@ -5521,7 +5547,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM credit_notes WHERE id = ? AND deleted_at IS NULL').bind(id).all();
           cn = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!cn) return null;
 
@@ -5531,7 +5557,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(cn.customer_id).all();
             customer = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
       }
 
@@ -5541,7 +5567,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM invoices WHERE id = ?').bind(cn.invoice_id).all();
             invRow = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
       }
 
@@ -5598,6 +5624,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           name: billToName,
           company: billToCompany,
           address: custBilling.address,
+          city: custBilling.city,
+          pincode: custBilling.pincode,
           state: custBilling.state,
           stateCode: custBilling.stateCode,
           country: custBilling.country,
@@ -5633,7 +5661,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const { results } = await db.prepare('SELECT * FROM payments WHERE id = ? AND deleted_at IS NULL').bind(id).all();
           pay = results?.[0];
-        } catch (e) {}
+        } catch (e) { }
       }
       if (!pay) {
         pay = memoryStore.payments.find((p) => p.id === id);
@@ -5647,7 +5675,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           try {
             const { results } = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(cId).all();
             customer = results?.[0];
-          } catch (e) {}
+          } catch (e) { }
         }
         if (!customer) customer = memoryStore.customers.find((c) => c.id === cId);
       }
@@ -5655,7 +5683,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       let dataJson: any = {};
       try {
         dataJson = pay.data_json ? JSON.parse(pay.data_json) : {};
-      } catch {}
+      } catch { }
 
       const payCurrency = pay.currency || dataJson.currency || customer?.currency || companySettings.currency || 'INR';
       const payExchangeRate = Number(pay.exchange_rate || dataJson.exchangeRate || 1);
@@ -5676,11 +5704,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             number: a.number || 'INV',
             amount: Number(a.amount || 0),
           }));
-        } catch {}
+        } catch { }
       }
 
       const billToName = customer?.display_name || customer?.legal_name || pay.customer_name || 'Customer';
-      const billToAddress = customer?.billing_address || customer?.address || (customer?.city ? `${customer.city}${customer.pincode ? ' - ' + customer.pincode : ''}` : 'Address on file');
+      const custBilling = buildPartyBillingFields(customer, companySettings.stateCode || '29');
 
       const docInput: DocInput = {
         kind: 'receipt',
@@ -5694,10 +5722,16 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         billTo: {
           name: billToName,
           company: customer?.legal_name || null,
-          address: billToAddress,
-          gstin: customer?.gstin || null,
-          trn: customer?.tax_id || null,
-          stateCode: customer?.state_code || (customer?.gstin ? customer.gstin.substring(0, 2) : '29'),
+          address: custBilling.address,
+          city: custBilling.city,
+          pincode: custBilling.pincode,
+          state: custBilling.state,
+          stateCode: custBilling.stateCode,
+          country: custBilling.country,
+          taxStatus: custBilling.taxStatus,
+          gstin: custBilling.gstin,
+          trn: custBilling.trn,
+          taxId: custBilling.taxId,
           phone: customer?.phone || null,
           email: customer?.email || null,
         },
@@ -5809,7 +5843,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         if (db) {
           try {
             await db.prepare('UPDATE quotes SET status = ?, updated_at = ? WHERE id = ?').bind(newStatus, new Date().toISOString(), parsed.id).run();
-          } catch (e) {}
+          } catch (e) { }
         }
         const memQt = memoryStore.quotes.find((q) => q.id === parsed.id);
         if (memQt) memQt.status = newStatus;
@@ -5825,7 +5859,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     let qrSvg = '';
     try {
       qrSvg = await upiQrSvg(upiUri);
-    } catch (e) {}
+    } catch (e) { }
 
     const viewType = docInput.kind === 'quotation' ? 'quote' : docInput.kind === 'order' ? 'order' : 'invoice';
     return jsonRes({
@@ -5929,7 +5963,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       let data: any = {};
       try {
         data = r.data_json ? JSON.parse(r.data_json) : {};
-      } catch {}
+      } catch { }
       return {
         id: r.id,
         type: r.type,
@@ -6004,7 +6038,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         .all();
       const existingItems = (results || []).map((r: any) => {
         let d: any = {};
-        try { d = r.data_json ? JSON.parse(r.data_json) : {}; } catch {}
+        try { d = r.data_json ? JSON.parse(r.data_json) : {}; } catch { }
         return {
           id: r.id,
           name: r.name,
@@ -6039,7 +6073,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           updatedCount++;
         } else if (action === 'change_category') {
           let d: any = {};
-          try { d = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
+          try { d = row.data_json ? JSON.parse(row.data_json) : {}; } catch { }
           d.categoryId = body.categoryId || null;
           await db.prepare('UPDATE masters SET data_json = ?, version = version + 1 WHERE id = ? AND type = ?').bind(JSON.stringify(d), itemId, mType).run();
           updatedCount++;
@@ -6058,7 +6092,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         if (!isAdminOrManager) return errRes(403, 'FORBIDDEN', 'Only Admin or Sales Manager can approve or reject items');
         const body = (await parseBody(request)) as any;
         let existingData: any = {};
-        try { existingData = existing.data_json ? JSON.parse(existing.data_json) : {}; } catch {}
+        try { existingData = existing.data_json ? JSON.parse(existing.data_json) : {}; } catch { }
 
         if (mAction === 'approve') {
           const nextName = body.name !== undefined ? String(body.name).trim() : existing.name;
@@ -6161,7 +6195,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const sp = JSON.parse(salesRow.value_json);
             salesExecDirect = Boolean(sp?.salesExecCanCreateProductsDirectly);
           }
-        } catch {}
+        } catch { }
 
         if (userRole === 'sales_exec') {
           status = salesExecDirect ? 'active' : 'pending';
@@ -6268,7 +6302,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       let existingData: any = {};
       try {
         existingData = existing.data_json ? JSON.parse(existing.data_json) : {};
-      } catch {}
+      } catch { }
       const data = body.data !== undefined && typeof body.data === 'object' ? { ...existingData, ...body.data } : existingData;
 
       if (mType === 'products') {
@@ -6420,7 +6454,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         if (pRow?.receipt_no) payLast = pRow.receipt_no;
         const oRow: any = await db.prepare("SELECT number FROM orders WHERE number LIKE 'SO/26-27/%' AND deleted_at IS NULL ORDER BY number DESC LIMIT 1").first();
         if (oRow?.number) ordLast = oRow.number;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const calcNext = (last: string, prefix: string, pad = 4) => {
@@ -6480,7 +6514,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             else if (parsed && typeof parsed === 'object') {
               changes = Object.entries(parsed).map(([field, val]) => ({ field, before: null, after: val }));
             }
-          } catch {}
+          } catch { }
           return {
             id: r.id,
             at: r.at,
@@ -6853,7 +6887,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const data = JSON.parse(row.value_json);
             return jsonRes({ data, ...data });
           }
-        } catch {}
+        } catch { }
       }
       return jsonRes({ data: DEFAULT_PERMISSIONS, ...DEFAULT_PERMISSIONS });
     }
@@ -6887,7 +6921,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const row = await db.prepare("SELECT value_json FROM settings WHERE key = 'modules'").first<any>();
           if (row?.value_json) return jsonRes({ data: JSON.parse(row.value_json) });
-        } catch {}
+        } catch { }
       }
       return jsonRes({ data: { orders: true }, orders: true });
     }
@@ -6903,7 +6937,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         try {
           const row = await db.prepare('SELECT value_json FROM settings WHERE key = ?').bind(sec).first<any>();
           if (row?.value_json) return jsonRes({ data: JSON.parse(row.value_json) });
-        } catch {}
+        } catch { }
       }
       if (sec === 'sla') return jsonRes({ data: { minutes: 15, calendar: { start: '09:00', end: '19:00' } } });
       if (sec === 'sales') return jsonRes({ data: { validDays: 15, discountLimits: { sales_exec: 10, sales_manager: 20 } } });
@@ -7264,7 +7298,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                 try {
                   const data = JSON.parse(results[0].data_json);
                   phone = data.contacts?.[0]?.phone || '';
-                } catch (e) {}
+                } catch (e) { }
               }
             }
           }
@@ -7395,7 +7429,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const sData = JSON.parse(row.value_json);
           if (sData.monthlyTarget) targetRupees = Number(sData.monthlyTarget);
         }
-      } catch {}
+      } catch { }
     }
 
     let collectedPaise = 0;
@@ -7452,7 +7486,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         const pm = String(prevMonthDate.getMonth() + 1).padStart(2, '0');
         const lmCount: any = await db.prepare("SELECT COUNT(*) as cnt FROM leads WHERE deleted_at IS NULL AND created_at >= ? AND created_at <= ?").bind(`${py}-${pm}-01`, `${py}-${pm}-31T23:59:59Z`).first();
         lastMonthLeads = lmCount?.cnt || 0;
-      } catch {}
+      } catch { }
     }
 
     const trendPct = lastMonthLeads > 0
@@ -7598,7 +7632,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
           for (const inv of invs || []) {
             let d: any = {};
-            try { d = inv.data_json ? JSON.parse(inv.data_json) : {}; } catch {}
+            try { d = inv.data_json ? JSON.parse(inv.data_json) : {}; } catch { }
             const t = d.totals || {};
             const taxable = Number(t.taxable || 0);
             const cgst = Number(t.cgst || 0);
@@ -7607,7 +7641,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const grandTotal = Number(inv.grand_total || t.grandTotal || 0);
 
             let custData: any = {};
-            try { custData = inv.cust_data ? JSON.parse(inv.cust_data) : {}; } catch {}
+            try { custData = inv.cust_data ? JSON.parse(inv.cust_data) : {}; } catch { }
             const pos = custData.stateCode || (inv.gstin && /^\d{2}/.test(inv.gstin) ? inv.gstin.slice(0, 2) : '29');
 
             rows.push({
@@ -7643,7 +7677,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const total = -Number(cn.amount || 0);
 
             let custData: any = {};
-            try { custData = cn.cust_data ? JSON.parse(cn.cust_data) : {}; } catch {}
+            try { custData = cn.cust_data ? JSON.parse(cn.cust_data) : {}; } catch { }
             const pos = custData.stateCode || (cn.gstin && /^\d{2}/.test(cn.gstin) ? cn.gstin.slice(0, 2) : '29');
 
             rows.push({

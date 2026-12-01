@@ -243,8 +243,8 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 // CMP-025 PageHeader
 export function PageHeader({ title, subtitle, actions, back }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; back?: string }) {
   return (
-    <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
-      <div className="min-w-0 flex-1">
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-3 sm:gap-4">
+      <div className="min-w-[220px] flex-1">
         {back && (
           <Link to={back} className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#3D7952] hover:text-[#233D2D] transition-colors group">
             <span className="transition-transform group-hover:-translate-x-0.5">←</span>
@@ -254,7 +254,7 @@ export function PageHeader({ title, subtitle, actions, back }: { title: ReactNod
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202820] break-words">{title}</h1>
         {subtitle && <p className="text-xs sm:text-sm text-[#778477] mt-0.5 font-normal break-words">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 max-w-full">{actions}</div>}
     </div>
   );
 }

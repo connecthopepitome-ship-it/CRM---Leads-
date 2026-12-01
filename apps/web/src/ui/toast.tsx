@@ -23,7 +23,8 @@ export function create(text: string, tone: T['tone'] = 'success') {
 export const toast = create;
 
 export function errorToast(e: unknown) {
-  create((e as { title?: string })?.title ?? (e as Error)?.message ?? 'Something went wrong.', 'danger');
+  const err = e as { message?: string; title?: string } | null;
+  create(err?.message ?? err?.title ?? 'Something went wrong.', 'danger');
 }
 
 export function Toaster() {

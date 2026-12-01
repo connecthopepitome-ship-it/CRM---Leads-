@@ -222,7 +222,9 @@ describe('document templates', () => {
       taxTreatment: 'inter_state',
       billTo: {
         name: 'Kochi Buyer',
-        address: 'Marine Drive, Kochi',
+        address: 'Marine Drive',
+        city: 'Kochi',
+        pincode: '682031',
         state: 'Kerala',
         stateCode: '32',
         country: 'IN',
@@ -249,6 +251,8 @@ describe('document templates', () => {
     }));
 
     expect(html).toContain('Kerala (32)');
+    expect(html).toContain('Kochi 682031');
+    expect(html).toContain('Kerala (32), India');
     expect(html).toContain('Unregistered');
     expect(html).toContain('<b>Website Redesign Package</b>');
     expect(html).toContain('Responsive 10-page marketing site with CMS');
