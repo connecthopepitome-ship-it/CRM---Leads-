@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, del, get, patch, post } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { money } from '../../lib/format';
-import { useOptions } from '../../features/hooks';
+import { useOptions, broadcastCatalogueChange } from '../../features/hooks';
 import { Badge, Button, Card, Dialog, ErrorState, Field, Select, Skeleton, Table, Textarea, TextField, toast } from '../../ui';
 import { errorToast } from '../../ui/toast';
 
@@ -152,6 +152,7 @@ export function Masters() {
     void qc.invalidateQueries({ queryKey: ['options', type], refetchType: 'all' });
     void qc.invalidateQueries({ queryKey: ['options'], refetchType: 'all' });
     void qc.invalidateQueries({ queryKey: ['leads'], refetchType: 'all' });
+    if (type === 'products') broadcastCatalogueChange();
   };
 
   const toggle = useMutation({

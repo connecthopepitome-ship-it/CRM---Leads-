@@ -524,7 +524,7 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
     cur !== 'INR' ? ['Currency', `<b>${esc(cur)} (${esc(sym)})</b>`] : null,
     cur !== 'INR' && d.exchangeRate ? ['Exchange Rate', `<b>1 ${esc(cur)} = ₹${esc(d.exchangeRate)}</b>`] : null,
     d.taxTreatment === 'export_lut' || d.taxTreatment === 'sez_lut' ? ['LUT Status', '<b>Zero-Rated under LUT</b>'] : null,
-    co.lutNumber ? ['LUT No.', `<b>${esc(co.lutNumber)}</b>`] : null,
+    (d.taxTreatment === 'export_lut' || d.taxTreatment === 'sez_lut') && co.lutNumber ? ['LUT No.', `<b>${esc(co.lutNumber)}</b>`] : null,
     ...(d.refs ?? []).map((r) => [r.label, `<b>${esc(r.value)}</b>`]),
   ].filter(Boolean) as [string, string][];
 

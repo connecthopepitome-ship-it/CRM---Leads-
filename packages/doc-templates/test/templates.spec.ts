@@ -203,4 +203,16 @@ describe('document templates', () => {
     expect(html).not.toContain('<th class="r">CGST</th>');
     expect(html).not.toContain('<th class="r">IGST</th>');
   });
+
+  it('does NOT print LUT No. on domestic quotes even when company has lutNumber', async () => {
+    const html = await renderDocumentHtml(base({
+      placeOfSupply: '32',
+      taxTreatment: 'inter_state',
+      company: { legalName: 'Acme Interiors', address: '12 MG Road, Bengaluru', gstin: '29ABCDE1234F1ZW', stateCode: '29', lutNumber: 'AD290324001234F' },
+      billTo: { name: 'Kerala Client', address: 'Kochi, Kerala', stateCode: '32' },
+    }));
+
+    expect(html).not.toContain('LUT No.');
+    expect(html).not.toContain('AD290324001234F');
+  });
 });

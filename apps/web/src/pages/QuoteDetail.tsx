@@ -213,6 +213,7 @@ export default function QuoteDetail() {
   const sent = ['sent', 'viewed', 'changes_requested', 'rejected', 'expired'].includes(d.status);
 
   const subTotal = d.totals?.subTotal ?? d.totals?.taxable ?? Math.round((d.totals?.grandTotal ?? 0) / 1.18);
+  const taxable = d.totals?.taxable ?? subTotal;
   const discountTotal = d.totals?.discountTotal ?? 0;
   const cgst = d.totals?.cgst ?? 0;
   const sgst = d.totals?.sgst ?? 0;

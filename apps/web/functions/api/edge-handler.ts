@@ -363,9 +363,9 @@ function calculateLinesAndTotals(
   } = {}
 ) {
   const rawComp = taxOpts.company || {};
-  const isCompRegistered = rawComp.taxRegistered !== undefined
-    ? (rawComp.taxRegistered === true || rawComp.taxRegistered === 'yes')
-    : (gstRegistered !== false && gstRegistered !== 'no');
+  const isCompRegistered = rawComp.taxRegistered !== undefined && rawComp.taxRegistered !== null
+    ? (rawComp.taxRegistered === true || rawComp.taxRegistered === 1 || rawComp.taxRegistered === '1' || rawComp.taxRegistered === 'yes' || rawComp.taxRegistered === 'true')
+    : (gstRegistered !== false && gstRegistered !== 'no' && gstRegistered !== 0);
 
   const company = {
     country: rawComp.country || 'IN',
@@ -489,9 +489,12 @@ async function getCompanySettings(db?: D1DatabaseLike): Promise<any> {
   if (!company.taxRegime || company.taxRegime === 'NONE') {
     company.taxRegime = company.country === 'AE' ? 'AE_VAT' : 'IN_GST';
   }
-  if (company.taxRegistered === undefined || company.taxRegistered === null || company.taxRegistered === 'yes' || company.taxRegistered === true || company.gstRegistered === true) {
+  if (company.taxRegistered === undefined || company.taxRegistered === null || company.taxRegistered === 'yes' || company.taxRegistered === true || company.taxRegistered === 1 || company.taxRegistered === '1' || company.gstRegistered === true || company.gstRegistered === 1) {
     company.taxRegistered = true;
     company.gstRegistered = true;
+  } else {
+    company.taxRegistered = false;
+    company.gstRegistered = false;
   }
   if (!company.gstin && company.country === 'IN') {
     company.gstin = '29ABCDE1234F1ZW';
@@ -2963,7 +2966,17 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
                 sgst: r.sgst,
                 igst: r.igst,
               },
+              baseTotals: d.baseTotals || null,
               lines: d.lines || [],
+              placeOfSupply: d.placeOfSupply || r.place_of_supply || '29',
+              currency: r.currency || d.currency || 'INR',
+              exchangeRate: r.exchange_rate || d.exchangeRate || 1,
+              overallDiscountPct: d.overallDiscountPct || 0,
+              termsText: d.termsText || null,
+              notes: d.notes || null,
+              treatment: d.treatment || null,
+              title: d.title || null,
+              lutText: d.lutText || null,
               pdf: { status: 'ready' },
               revisions: d.revisions || [],
               version: r.version,
@@ -3064,8 +3077,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           await db.prepare(`
             UPDATE quotes
             SET grand_total = ?, sub_total = ?, taxable = ?, cgst = ?, sgst = ?, igst = ?,
-                data_json = ?, updated_at = ?, version = ?, currency = ?, exchange_rate = ?, base_grand_total = ?,
-                place_of_supply = ?
+                data_json = ?, updated_at = ?, version = ?, currency = ?, exchange_rate = ?, base_grand_total = ?
             WHERE id = ?
           `).bind(
             computed.totals.grandTotal,
@@ -3080,7 +3092,6 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             docCurrency,
             exchangeRate,
             baseGrandTotal,
-            placeOfSupply,
             qid
           ).run();
         } catch (e) {
@@ -3243,9 +3254,13 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         totals,
         baseTotals: computed.baseTotals,
         lines: processedLines,
+        placeOfSupply,
         currency: docCurrency,
         exchangeRate,
         baseGrandTotal,
+        treatment: computed.treatment,
+        title: computed.title,
+        lutText: computed.lutText,
         invoices: [],
         version: 1,
       };
@@ -3265,7 +3280,18 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             newOrd.date,
             newOrd.expectedDelivery,
             newOrd.totals.grandTotal,
-            JSON.stringify({ lines: newOrd.lines, totals: newOrd.totals, invoices: newOrd.invoices, currency: docCurrency, exchangeRate }),
+            JSON.stringify({
+              lines: newOrd.lines,
+              totals: newOrd.totals,
+              baseTotals: newOrd.baseTotals,
+              placeOfSupply,
+              treatment: computed.treatment,
+              title: computed.title,
+              lutText: computed.lutText,
+              invoices: newOrd.invoices,
+              currency: docCurrency,
+              exchangeRate,
+            }),
             new Date().toISOString(),
             new Date().toISOString(),
             1,
@@ -3789,7 +3815,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         balanceDue: grandTotal,
         totals,
         baseTotals: computed.baseTotals,
-        lines: validLines,
+        lines: computed.lines,
+        placeOfSupply,
         currency: docCurrency,
         exchangeRate,
         baseGrandTotal,
@@ -3824,6 +3851,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               lines: newInv.lines,
               totals: newInv.totals,
               baseTotals: newInv.baseTotals,
+              placeOfSupply,
               orderId: newInv.orderId,
               currency: docCurrency,
               exchangeRate,

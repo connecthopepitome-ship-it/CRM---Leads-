@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { computeDocument, determineTax, findDuplicateProduct, formatCurrency, GST_STATES, CURRENCIES, isIntraState, nextServiceCode } from '@ss/domain';
+import { computeDocument, determineTax, findDuplicateProduct, formatCurrency, GST_STATES, CURRENCIES, isIntraState, nextServiceCode, validateGstin, validateProductFields, validateTrn } from '@ss/domain';
 import { ApiError, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { money, toPaise } from '../lib/format';
-import { useOptions } from '../features/hooks';
+import { broadcastCatalogueChange, useOptions } from '../features/hooks';
 import { SaveToCatalogueDialog, type CatalogueProduct } from '../features/SaveToCatalogueDialog';
 import { SearchableProductPicker } from '../features/SearchableProductPicker';
 import { Banner, Button, Dialog, Field, PageHeader, Select, Skeleton, toast } from '../ui';
@@ -412,10 +412,41 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
         const l = workingLines[idx]!;
         if (!l.productId && l.kind !== 'heading' && l.saveToCatalogue && l.description.trim() && Number(l.rate) > 0) {
           const firstLine = l.description.trim().split(/\r?\n/)[0]!.slice(0, 120);
-          const autoKey = nextServiceCode(existingKeys);
-          existingKeys.push(autoKey);
           const cat = l.taxCategory || 'taxable';
           const ratePaise = Math.round(Number(l.rate) * exRate * 100);
+
+          const dup = findDuplicateProduct(
+            { name: firstLine, description: l.description.trim() },
+            availableProducts.map((p) => ({
+              id: p.id,
+              name: p.label,
+              key: p.key,
+              ratePaise: p.ratePaise,
+              hsnSac: p.hsnSac,
+              description: p.description,
+            })),
+          );
+          if (dup) {
+            workingLines[idx] = { ...l, productId: dup.item.id, saveToCatalogue: false };
+            continue;
+          }
+
+          const fieldErrors = validateProductFields({
+            name: firstLine,
+            hsnSac: l.hsnSac,
+            ratePaise,
+            taxCategory: cat,
+          });
+          if (Object.keys(fieldErrors).length > 0) {
+            const msg = `Line #${idx + 1} (${firstLine}): ${Object.values(fieldErrors)[0]}`;
+            setError(msg);
+            toast(msg, 'error');
+            setBusy(false);
+            return;
+          }
+
+          const autoKey = nextServiceCode(existingKeys);
+          existingKeys.push(autoKey);
           try {
             const created = await post<any>('/admin/masters/products', {
               name: firstLine,
@@ -444,6 +475,12 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             if (created?.id) {
               workingLines[idx] = { ...l, productId: created.id, saveToCatalogue: false };
               createdCount++;
+              qc.setQueryData<any[]>(['options', 'products'], (prev) => {
+                const list = Array.isArray(prev) ? prev : [];
+                const d = created.data || {};
+                const norm = { id: created.id, key: created.key || created.id, label: created.name, name: created.name, status: created.status || 'active', data: d, ...d };
+                return [norm, ...list.filter((x) => x.id !== created.id)];
+              });
             }
           } catch (catErr) {
             errorToast(catErr);
@@ -452,6 +489,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
       }
       if (createdCount > 0) {
         setLines(workingLines);
+        broadcastCatalogueChange();
         void qc.invalidateQueries({ queryKey: ['options', 'products'], refetchType: 'all' });
         void qc.invalidateQueries({ queryKey: ['options'], refetchType: 'all' });
         void qc.invalidateQueries({ queryKey: ['masters', 'products'], refetchType: 'all' });
@@ -726,9 +764,34 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                     </div>
                   </div>
                 </div>
-                <span className="self-start sm:self-center px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
-                  Verified Taxpayer
-                </span>
+                {(() => {
+                  const pCountry = selectedParty.country || 'IN';
+                  const pTaxId = selectedParty.gstin || '';
+                  const isValidTaxId = Boolean(pTaxId) && (
+                    pCountry === 'IN' ? validateGstin(pTaxId) === null :
+                    pCountry === 'AE' ? validateTrn(pTaxId) :
+                    true
+                  );
+                  const isVerified = isValidTaxId && ['registered', 'sez_unit', 'sez_developer'].includes(selectedParty.taxStatus || '');
+                  const badgeLabel = isVerified
+                    ? 'Verified Taxpayer'
+                    : selectedParty.taxStatus === 'overseas' || pCountry !== 'IN'
+                    ? 'Overseas'
+                    : selectedParty.taxStatus === 'consumer'
+                    ? 'Consumer (B2C)'
+                    : 'Unregistered';
+                  return (
+                    <span
+                      className={`self-start sm:self-center px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${
+                        isVerified
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
+                          : 'bg-slate-100 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {badgeLabel}
+                    </span>
+                  );
+                })()}
               </div>
             )}
           </section>
@@ -1337,7 +1400,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
       </div>
 
       {productPickerOpen && (
-        <Dialog title="Add Item from Products Master" onClose={() => setProductPickerOpen(false)}>
+        <Dialog open={productPickerOpen} title="Add Item from Products Master" onClose={() => setProductPickerOpen(false)}>
           <div className="space-y-4">
             <input
               type="text"

@@ -149,6 +149,7 @@ export default function InvoiceDetail() {
   const live = ['issued', 'partly_paid'].includes(i.status);
 
   const subTotal = i.totals?.subTotal ?? i.totals?.taxable ?? Math.round((i.totals?.grandTotal ?? 0) / 1.18);
+  const taxable = i.totals?.taxable ?? subTotal;
   const discountTotal = i.totals?.discountTotal ?? 0;
   const cgst = i.totals?.cgst ?? 0;
   const sgst = i.totals?.sgst ?? 0;

@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { get } from '../lib/api';
 import { errorToast } from '../ui/toast';
+
+const catalogueChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ss-catalogue') : null;
+
+export function broadcastCatalogueChange() {
+  catalogueChannel?.postMessage({ type: 'products_changed', at: Date.now() });
+}
 
 export interface Option {
   id: string;
@@ -10,8 +17,20 @@ export interface Option {
   data: Record<string, unknown>;
 }
 
-/** API-051 lookups, cached at most 60 s and refreshed on mount / window focus. */
+/** API-051 lookups, cached at most 60 s and refreshed on mount / window focus / cross-tab broadcast. */
 export function useOptions(type: string) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (type !== 'products' || !catalogueChannel) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.data?.type === 'products_changed') {
+        void qc.invalidateQueries({ queryKey: ['options', 'products'], refetchType: 'all' });
+      }
+    };
+    catalogueChannel.addEventListener('message', onMsg);
+    return () => catalogueChannel.removeEventListener('message', onMsg);
+  }, [type, qc]);
+
   return useQuery({
     queryKey: ['options', type],
     queryFn: () =>

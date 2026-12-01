@@ -309,6 +309,29 @@ describe('Multi-Currency & Formatting Engine (Section D)', () => {
     expect(doc.totals.grandTotal).toBe(4330000);
   });
 
+  it('computes IGST ₹4,104 and Grand Total ₹29,904 for Kerala unregistered customer (2 Job × ₹12,000 @ 5% disc + ₹3,000 exempt)', () => {
+    const taxDet = determineTax({
+      company: compRegisteredKA,
+      customer: { country: 'IN', stateCode: '32', taxStatus: 'unregistered' },
+      docKind: 'quotation',
+    });
+    expect(taxDet.treatment).toBe('inter_state');
+
+    const doc = computeDocument(
+      [
+        { kind: 'item', description: 'Consulting', qty: 2, unit: 'Job', rate: 1200000, discountPct: 5, taxCategory: 'taxable', taxRatePct: 18, hsnSac: '998313' },
+        { kind: 'item', description: 'Training', qty: 1, unit: 'Job', rate: 300000, discountPct: null, taxCategory: 'exempt', taxRatePct: 0, hsnSac: null },
+        { kind: 'heading', description: 'Phase 2', qty: 0, unit: '', rate: 0, discountPct: null, taxCategory: 'taxable', taxRatePct: 0, hsnSac: null },
+      ],
+      { treatment: taxDet.treatment, gst: true, intraState: false, currency: 'INR', baseCurrency: 'INR', exchangeRate: 1 },
+    );
+
+    expect(doc.totals.taxable).toBe(2280000);
+    expect(doc.totals.igst).toBe(410400);
+    expect(doc.totals.exemptTotal).toBe(300000);
+    expect(doc.totals.grandTotal).toBe(2990400);
+  });
+
   it('Verifies User Scenario: Karnataka customer (intra-state) with taxable, exempt and heading lines', () => {
     const taxDet = determineTax({
       company: compRegisteredKA,

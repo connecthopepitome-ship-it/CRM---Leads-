@@ -4,7 +4,7 @@ import { findDuplicateProduct, formatCurrency, nextServiceCode, validateProductF
 import { ApiError, patch, post } from '../lib/api';
 import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
-import { useOptions } from './hooks';
+import { broadcastCatalogueChange, useOptions } from './hooks';
 import { Banner, Button, Dialog, Field, Select, Textarea, TextField, toast } from '../ui';
 import { errorToast } from '../ui/toast';
 import { AlertTriangle, BookmarkPlus, Link2 } from 'lucide-react';
@@ -142,7 +142,31 @@ export function SaveToCatalogueDialog({
     );
   }, [name, key, description, existingProducts, allowDuplicate]);
 
-  const invalidateCatalogue = async () => {
+  const invalidateCatalogue = async (upsertItem?: any) => {
+    if (upsertItem?.id) {
+      qc.setQueryData<any[]>(['options', 'products'], (prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const d = upsertItem.data || {};
+        const normalized = {
+          id: upsertItem.id,
+          key: upsertItem.key || upsertItem.id,
+          label: upsertItem.name,
+          name: upsertItem.name,
+          status: upsertItem.status || 'active',
+          isDefault: Boolean(upsertItem.isDefault),
+          data: d,
+          ...d,
+        };
+        const idx = list.findIndex((x) => x.id === upsertItem.id);
+        if (idx >= 0) {
+          const copy = [...list];
+          copy[idx] = normalized;
+          return copy;
+        }
+        return [normalized, ...list];
+      });
+    }
+    broadcastCatalogueChange();
     await Promise.all([
       qc.invalidateQueries({ queryKey: ['options', 'products'], refetchType: 'all' }),
       qc.invalidateQueries({ queryKey: ['options'], refetchType: 'all' }),
@@ -207,7 +231,7 @@ export function SaveToCatalogueDialog({
     try {
       const payload = buildPayload();
       const created = await post<any>('/admin/masters/products', payload);
-      await invalidateCatalogue();
+      await invalidateCatalogue(created);
       toast(
         created.status === 'pending'
           ? `"${created.name}" submitted for approval (available on this document)`
@@ -240,7 +264,7 @@ export function SaveToCatalogueDialog({
         name: payload.name,
         data: payload.data,
       });
-      await invalidateCatalogue();
+      await invalidateCatalogue(updated);
       toast(`Updated "${updated.name}" in catalogue`, 'success');
       onSaved(updated, true);
       onClose();
