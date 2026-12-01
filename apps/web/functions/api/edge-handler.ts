@@ -16,6 +16,9 @@ import {
   validateGstinChecksum,
   validateTrn,
   GST_STATES,
+  findDuplicateProduct,
+  nextServiceCode,
+  validateProductFields,
 } from '@ss/domain';
 
 export interface D1DatabaseLike {
@@ -431,7 +434,8 @@ function calculateLinesAndTotals(
     return {
       id: sub?.id || `ln-${Date.now()}-${i}`,
       kind: isHeading ? 'heading' : 'item',
-      productId: sub?.productId || null,
+      productId: sub?.productId || sub?.itemId || null,
+      itemId: sub?.itemId || sub?.productId || null,
       description: sub?.description || '',
       qty: isHeading ? 0 : (Number(sub?.qty) || 0),
       unit: sub?.unit || 'Nos',
@@ -748,6 +752,16 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
   // 1. /app-config
   if (path === '/app-config' || path === '/app-config/') {
+    let salesExecCanCreateProductsDirectly = false;
+    if (db) {
+      try {
+        const sRow = await db.prepare("SELECT value_json FROM settings WHERE key = 'sales'").first<any>();
+        if (sRow?.value_json) {
+          const sp = JSON.parse(sRow.value_json);
+          salesExecCanCreateProductsDirectly = Boolean(sp?.salesExecCanCreateProductsDirectly);
+        }
+      } catch {}
+    }
     return jsonRes({
       clientName: 'CRMH',
       mode: currentMode,
@@ -764,6 +778,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       branding: { name: 'SaleSphere', logoUrl: null, primaryColor: '#3D7952' },
       gstRegistered: true,
       stateCode: '29',
+      salesExecCanCreateProductsDirectly,
     });
   }
 
@@ -4701,11 +4716,32 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const mType = decodeURIComponent(masterOptionsMatch[1]);
     if (!db) return jsonRes({ items: [] });
     try {
-      const { results } = await db
-        .prepare("SELECT * FROM masters WHERE type = ? AND status = 'active' ORDER BY is_default DESC, sort_order ASC, name ASC")
-        .bind(mType)
-        .all();
-      const items = (results || []).map((r: any) => {
+      const sql = mType === 'products'
+        ? "SELECT * FROM masters WHERE type = ? AND status IN ('active', 'pending') ORDER BY is_default DESC, sort_order ASC, name ASC"
+        : "SELECT * FROM masters WHERE type = ? AND status = 'active' ORDER BY is_default DESC, sort_order ASC, name ASC";
+      const { results } = await db.prepare(sql).bind(mType).all();
+
+      const usageCounts: Record<string, number> = {};
+      if (mType === 'products') {
+        try {
+          const [qRes, oRes, iRes] = await Promise.all([
+            db.prepare('SELECT data_json FROM quotes WHERE deleted_at IS NULL').all(),
+            db.prepare('SELECT data_json FROM orders WHERE deleted_at IS NULL').all(),
+            db.prepare('SELECT data_json FROM invoices WHERE deleted_at IS NULL').all(),
+          ]);
+          for (const row of [...(qRes.results || []), ...(oRes.results || []), ...(iRes.results || [])]) {
+            try {
+              const docData = (row as any).data_json ? JSON.parse((row as any).data_json) : null;
+              for (const ln of docData?.lines || []) {
+                const pid = ln?.productId || ln?.itemId;
+                if (pid) usageCounts[pid] = (usageCounts[pid] || 0) + 1;
+              }
+            } catch {}
+          }
+        } catch {}
+      }
+
+      let items = (results || []).map((r: any) => {
         let d: any = {};
         try {
           d = r.data_json ? JSON.parse(r.data_json) : {};
@@ -4716,13 +4752,36 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           label: r.name,
           name: r.name,
           value: r.id,
+          status: r.status || 'active',
           isDefault: Boolean(r.is_default),
           sortOrder: Number(r.sort_order ?? 0),
+          usageCount: usageCounts[r.id] || 0,
+          createdAt: d.createdAt || null,
           data: d,
           ...d,
           ...(mType === 'products' ? { rate: d.ratePaise ? Math.round(Number(d.ratePaise) / 100) : 0 } : {}),
         };
       });
+
+      if (mType === 'products') {
+        const uid = authUser?.id;
+        items = items.filter((it: any) => {
+          if (it.status === 'active') return true;
+          if (it.status === 'pending') {
+            const creator = it.createdFrom?.createdBy || it.data?.createdFrom?.createdBy;
+            return Boolean(uid && creator && creator === uid);
+          }
+          return false;
+        });
+        items.sort((a: any, b: any) => {
+          if ((b.usageCount || 0) !== (a.usageCount || 0)) return (b.usageCount || 0) - (a.usageCount || 0);
+          const ca = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const cb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          if (cb !== ca) return cb - ca;
+          return a.sortOrder - b.sortOrder;
+        });
+      }
+
       return jsonRes({ items });
     } catch (e: any) {
       return jsonRes({ items: [], error: e.message }, 500);
@@ -5559,8 +5618,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
   // 14. /admin/masters/:type — Full D1 CRUD
   if (path.startsWith('/admin/masters/')) {
-    const errRes = (status: number, code: string, message: string) =>
-      jsonRes({ title: message, status, code, message }, status);
+    const errRes = (status: number, code: string, message: string, errors?: Record<string, string>) =>
+      jsonRes({ title: message, status, code, message, ...(errors ? { errors } : {}) }, status);
     const parseBody = async (req: Request) => await req.json().catch(() => ({}));
     if (!db) return errRes(500, 'DB_ERROR', 'Database not configured');
     const subParts = path.replace(/^\/admin\/masters\//, '').split('?')[0].split('/').filter(Boolean);
@@ -5569,6 +5628,10 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const mAction = subParts[2] ? decodeURIComponent(subParts[2]) : null;
 
     if (!mType) return errRes(400, 'BAD_REQUEST', 'Master type is required');
+
+    const userRole = authUser?.role || 'admin';
+    const isAdminOrManager = userRole === 'admin' || userRole === 'owner' || userRole === 'sales_manager';
+    const isReadOnlyRole = userRole === 'viewer' || userRole === 'auditor';
 
     const mapMasterRow = (r: any) => {
       let data: any = {};
@@ -5584,6 +5647,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         isDefault: Boolean(r.is_default),
         sortOrder: Number(r.sort_order ?? 0),
         data,
+        createdFrom: data.createdFrom || null,
         version: Number(r.version ?? 1),
       };
     };
@@ -5640,18 +5704,112 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       return jsonRes({ items: (results || []).map(mapMasterRow) });
     }
 
-    // POST /admin/masters/:type/:id/activate | deactivate | set-default
+    // POST /admin/masters/products/check-duplicate
+    if (method === 'POST' && mType === 'products' && mId === 'check-duplicate' && !mAction) {
+      const body = (await parseBody(request)) as any;
+      const { results } = await db
+        .prepare("SELECT * FROM masters WHERE type = 'products' AND status IN ('active', 'pending')")
+        .all();
+      const existingItems = (results || []).map((r: any) => {
+        let d: any = {};
+        try { d = r.data_json ? JSON.parse(r.data_json) : {}; } catch {}
+        return {
+          id: r.id,
+          name: r.name,
+          key: r.key,
+          ratePaise: Number(d.ratePaise ?? 0),
+          hsnSac: d.hsnSac ?? null,
+          description: d.description ?? null,
+          status: r.status || 'active',
+        };
+      });
+      const match = findDuplicateProduct(
+        { name: body.name, key: body.key, description: body.description },
+        existingItems,
+      );
+      return jsonRes({ duplicate: match });
+    }
+
+    // POST /admin/masters/:type/bulk
+    if (method === 'POST' && mId === 'bulk' && !mAction) {
+      if (!isAdminOrManager) return errRes(403, 'FORBIDDEN', 'Only Admin or Sales Manager can run bulk actions');
+      const body = (await parseBody(request)) as any;
+      const ids: string[] = Array.isArray(body.ids) ? body.ids.map(String) : [];
+      const action = String(body.action || '');
+      if (ids.length === 0) return errRes(422, 'VALIDATION_ERROR', 'No items selected');
+      let updatedCount = 0;
+      for (const itemId of ids) {
+        const row: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(itemId, mType).first();
+        if (!row) continue;
+        if (action === 'activate' || action === 'deactivate') {
+          const nextStatus = action === 'activate' ? 'active' : 'inactive';
+          await db.prepare('UPDATE masters SET status = ?, version = version + 1 WHERE id = ? AND type = ?').bind(nextStatus, itemId, mType).run();
+          updatedCount++;
+        } else if (action === 'change_category') {
+          let d: any = {};
+          try { d = row.data_json ? JSON.parse(row.data_json) : {}; } catch {}
+          d.categoryId = body.categoryId || null;
+          await db.prepare('UPDATE masters SET data_json = ?, version = version + 1 WHERE id = ? AND type = ?').bind(JSON.stringify(d), itemId, mType).run();
+          updatedCount++;
+        }
+      }
+      await addAuditLog(db, `product.bulk_${action}`, 'product', ids.join(','), { action, categoryId: body.categoryId, updatedCount }, authUser?.fullName || 'Owner Admin');
+      return jsonRes({ ok: true, updatedCount });
+    }
+
+    // POST /admin/masters/:type/:id/activate | deactivate | set-default | approve | reject
     if (method === 'POST' && mId && mAction) {
       const existing: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
       if (!existing) return errRes(404, 'NOT_FOUND', 'Master item not found');
 
+      if (mAction === 'approve' || mAction === 'reject') {
+        if (!isAdminOrManager) return errRes(403, 'FORBIDDEN', 'Only Admin or Sales Manager can approve or reject items');
+        const body = (await parseBody(request)) as any;
+        let existingData: any = {};
+        try { existingData = existing.data_json ? JSON.parse(existing.data_json) : {}; } catch {}
+
+        if (mAction === 'approve') {
+          const nextName = body.name !== undefined ? String(body.name).trim() : existing.name;
+          const nextKey = body.key !== undefined ? (String(body.key || '').trim() || null) : existing.key;
+          const nextData = body.data && typeof body.data === 'object' ? { ...existingData, ...body.data } : existingData;
+          nextData.approvedBy = authUser?.id || 'admin';
+          nextData.approvedByName = authUser?.fullName || 'Owner Admin';
+          nextData.approvedAt = new Date().toISOString();
+          try {
+            await db.prepare('UPDATE masters SET name = ?, key = ?, status = ?, data_json = ?, version = version + 1 WHERE id = ? AND type = ?')
+              .bind(nextName, nextKey, 'active', JSON.stringify(nextData), mId, mType)
+              .run();
+          } catch (e: any) {
+            if (String(e?.message || '').toLowerCase().includes('unique')) {
+              return errRes(409, 'DUPLICATE_KEY', `Code/Key "${nextKey}" already exists in ${mType}`, { key: `Code/Key "${nextKey}" already exists` });
+            }
+            throw e;
+          }
+          await addAuditLog(db, 'product.approve', 'product', mId, { name: nextName, key: nextKey }, authUser?.fullName || 'Owner Admin');
+          const updated: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
+          return jsonRes(mapMasterRow(updated));
+        } else {
+          existingData.rejectedReason = body.reason || 'Rejected by approver';
+          existingData.rejectedBy = authUser?.fullName || 'Owner Admin';
+          existingData.rejectedAt = new Date().toISOString();
+          await db.prepare('UPDATE masters SET status = ?, data_json = ?, version = version + 1 WHERE id = ? AND type = ?')
+            .bind('inactive', JSON.stringify(existingData), mId, mType)
+            .run();
+          await addAuditLog(db, 'product.reject', 'product', mId, { name: existing.name, reason: existingData.rejectedReason }, authUser?.fullName || 'Owner Admin');
+          const updated: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
+          return jsonRes(mapMasterRow(updated));
+        }
+      }
+
       if (mAction === 'activate' || mAction === 'deactivate') {
+        if (!isAdminOrManager) return errRes(403, 'FORBIDDEN', 'Permission denied');
         const nextStatus = mAction === 'activate' ? 'active' : 'inactive';
         await db.prepare('UPDATE masters SET status = ?, version = version + 1 WHERE id = ? AND type = ?').bind(nextStatus, mId, mType).run();
         const updated: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
         return jsonRes(mapMasterRow(updated));
       }
       if (mAction === 'set-default') {
+        if (!isAdminOrManager) return errRes(403, 'FORBIDDEN', 'Permission denied');
         await db.prepare('UPDATE masters SET is_default = 0 WHERE type = ?').bind(mType).run();
         await db.prepare('UPDATE masters SET is_default = 1, version = version + 1 WHERE id = ? AND type = ?').bind(mId, mType).run();
         const updated: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
@@ -5662,29 +5820,75 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
     // POST /admin/masters/:type (Create)
     if (method === 'POST' && !mId) {
+      if (isReadOnlyRole) return errRes(403, 'FORBIDDEN', 'Read-only users cannot create catalogue items');
+      if (mType !== 'products' && !isAdminOrManager) {
+        return errRes(403, 'FORBIDDEN', 'Only Admin or Sales Manager can create this master type');
+      }
+
       const body = (await parseBody(request)) as any;
       const name = String(body.name || '').trim();
-      if (!name) return errRes(422, 'VALIDATION_ERROR', 'Name is required');
+      const data = body.data && typeof body.data === 'object' ? { ...body.data } : {};
 
-      const rawKey = body.key !== undefined && body.key !== null ? String(body.key).trim() : '';
+      if (mType === 'products') {
+        const errs = validateProductFields({
+          name,
+          hsnSac: data.hsnSac,
+          ratePaise: Number(data.ratePaise ?? 0),
+          taxCategory: data.taxCategory || (Number(data.taxRatePct ?? 18) === 0 && data.taxCategory ? data.taxCategory : 'taxable'),
+        });
+        if (Object.keys(errs).length > 0) {
+          const firstMsg = Object.values(errs)[0] || 'Validation error';
+          return errRes(422, 'VALIDATION_ERROR', firstMsg, errs);
+        }
+      } else if (!name) {
+        return errRes(422, 'VALIDATION_ERROR', 'Name is required', { name: 'Name is required' });
+      }
+
+      let rawKey = body.key !== undefined && body.key !== null ? String(body.key).trim() : '';
+      if (!rawKey && body.autoKey && mType === 'products') {
+        const { results: keyRows } = await db.prepare("SELECT key FROM masters WHERE type = 'products' AND key IS NOT NULL").all();
+        rawKey = nextServiceCode((keyRows || []).map((r: any) => r.key));
+      }
       const key = rawKey || null;
       if (key) {
         const dup: any = await db
           .prepare('SELECT id FROM masters WHERE type = ? AND LOWER(key) = LOWER(?)')
           .bind(mType, key)
           .first();
-        if (dup) return errRes(422, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`);
+        if (dup) {
+          return errRes(409, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`, { key: `Code/Key "${key}" already exists` });
+        }
       }
 
-      const data = body.data && typeof body.data === 'object' ? { ...body.data } : {};
+      let status = 'active';
       if (mType === 'products') {
-        const ratePaise = Number(data.ratePaise ?? 0);
-        if (!Number.isFinite(ratePaise) || ratePaise <= 0) {
-          return errRes(422, 'VALIDATION_ERROR', 'Product rate must be greater than 0');
+        let salesExecDirect = false;
+        try {
+          const salesRow = await db.prepare("SELECT value_json FROM settings WHERE key = 'sales'").first<any>();
+          if (salesRow?.value_json) {
+            const sp = JSON.parse(salesRow.value_json);
+            salesExecDirect = Boolean(sp?.salesExecCanCreateProductsDirectly);
+          }
+        } catch {}
+
+        if (userRole === 'sales_exec') {
+          status = salesExecDirect ? 'active' : 'pending';
+        } else if (isAdminOrManager) {
+          status = body.status === 'pending' ? 'pending' : 'active';
+        } else {
+          return errRes(403, 'FORBIDDEN', 'You do not have permission to create products');
         }
-        if (data.hsnSac && !/^\d{4,8}$/.test(String(data.hsnSac).trim())) {
-          return errRes(422, 'VALIDATION_ERROR', 'HSN/SAC must be 4 to 8 digits');
+
+        if (body.source && typeof body.source === 'object') {
+          data.createdFrom = {
+            ...body.source,
+            createdBy: body.source.createdBy || authUser?.id || null,
+            createdByName: body.source.createdByName || authUser?.fullName || 'User',
+          };
+        } else if (!data.createdFrom && authUser?.id) {
+          data.createdFrom = { docType: 'manual', createdBy: authUser.id, createdByName: authUser.fullName };
         }
+        data.createdAt = data.createdAt || new Date().toISOString();
       }
 
       const isDefault = body.isDefault ? 1 : 0;
@@ -5712,12 +5916,38 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         customerGroups: 'grp',
       };
       const prefix = MASTER_PREFIX[mType] || mType.slice(0, 4).toLowerCase();
-      const newId = `${prefix}-${Date.now()}`;
+      const newId = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 
-      await db
-        .prepare('INSERT INTO masters (id, type, name, key, status, is_default, data_json, sort_order, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
-        .bind(newId, mType, name, key, 'active', isDefault, JSON.stringify(data), sortOrder)
-        .run();
+      try {
+        await db
+          .prepare('INSERT INTO masters (id, type, name, key, status, is_default, data_json, sort_order, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
+          .bind(newId, mType, name, key, status, isDefault, JSON.stringify(data), sortOrder)
+          .run();
+      } catch (e: any) {
+        if (String(e?.message || '').toLowerCase().includes('unique')) {
+          return errRes(409, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`, { key: `Code/Key "${key}" already exists` });
+        }
+        throw e;
+      }
+
+      if (mType === 'products') {
+        await addAuditLog(
+          db,
+          'product.create',
+          'product',
+          newId,
+          { name, key, status, source: data.createdFrom || null },
+          authUser?.fullName || 'Owner Admin',
+        );
+        if (status === 'pending') {
+          await addNotification(
+            db,
+            'Service pending approval',
+            `${authUser?.fullName || 'Sales Executive'} submitted "${name}"${data.createdFrom?.docNumber ? ` from ${data.createdFrom.docNumber}` : ''} for catalogue approval.`,
+            '/settings/masters?type=products&status=pending',
+          );
+        }
+      }
 
       const created: any = await db.prepare('SELECT * FROM masters WHERE id = ?').bind(newId).first();
       return jsonRes(mapMasterRow(created), 201);
@@ -5725,12 +5955,14 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
     // PATCH /admin/masters/:type/:id (Update)
     if (method === 'PATCH' && mId) {
+      if (!isAdminOrManager) {
+        return errRes(403, 'FORBIDDEN', 'Only Admin or Sales Manager can update catalogue items');
+      }
       const existing: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
       if (!existing) return errRes(404, 'NOT_FOUND', 'Master item not found');
 
       const body = (await parseBody(request)) as any;
       const name = body.name !== undefined ? String(body.name).trim() : existing.name;
-      if (!name) return errRes(422, 'VALIDATION_ERROR', 'Name is required');
 
       const key = body.key !== undefined ? (String(body.key || '').trim() || null) : existing.key;
       if (key) {
@@ -5738,7 +5970,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           .prepare('SELECT id FROM masters WHERE type = ? AND LOWER(key) = LOWER(?) AND id != ?')
           .bind(mType, key, mId)
           .first();
-        if (dup) return errRes(422, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`);
+        if (dup) return errRes(409, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`, { key: `Code/Key "${key}" already exists` });
       }
 
       let existingData: any = {};
@@ -5748,13 +5980,18 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const data = body.data !== undefined && typeof body.data === 'object' ? { ...existingData, ...body.data } : existingData;
 
       if (mType === 'products') {
-        const ratePaise = Number(data.ratePaise ?? 0);
-        if (!Number.isFinite(ratePaise) || ratePaise <= 0) {
-          return errRes(422, 'VALIDATION_ERROR', 'Product rate must be greater than 0');
+        const errs = validateProductFields({
+          name,
+          hsnSac: data.hsnSac,
+          ratePaise: Number(data.ratePaise ?? 0),
+          taxCategory: data.taxCategory || 'taxable',
+        });
+        if (Object.keys(errs).length > 0) {
+          const firstMsg = Object.values(errs)[0] || 'Validation error';
+          return errRes(422, 'VALIDATION_ERROR', firstMsg, errs);
         }
-        if (data.hsnSac && !/^\d{4,8}$/.test(String(data.hsnSac).trim())) {
-          return errRes(422, 'VALIDATION_ERROR', 'HSN/SAC must be 4 to 8 digits');
-        }
+      } else if (!name) {
+        return errRes(422, 'VALIDATION_ERROR', 'Name is required', { name: 'Name is required' });
       }
 
       const isDefault = body.isDefault !== undefined ? (body.isDefault ? 1 : 0) : existing.is_default;
@@ -5766,18 +6003,29 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       let nextStatus = existing.status || 'active';
       if (body.status !== undefined) {
         const s = String(body.status).trim().toLowerCase();
-        if (s !== 'active' && s !== 'inactive') {
-          return errRes(422, 'VALIDATION_ERROR', 'Status must be "active" or "inactive"');
+        if (s !== 'active' && s !== 'inactive' && s !== 'pending') {
+          return errRes(422, 'VALIDATION_ERROR', 'Status must be "active", "inactive", or "pending"');
         }
         nextStatus = s;
       } else if (body.isActive !== undefined) {
         nextStatus = body.isActive ? 'active' : 'inactive';
       }
 
-      await db
-        .prepare('UPDATE masters SET name = ?, key = ?, status = ?, is_default = ?, data_json = ?, sort_order = ?, version = version + 1 WHERE id = ? AND type = ?')
-        .bind(name, key, nextStatus, isDefault, JSON.stringify(data), sortOrder, mId, mType)
-        .run();
+      try {
+        await db
+          .prepare('UPDATE masters SET name = ?, key = ?, status = ?, is_default = ?, data_json = ?, sort_order = ?, version = version + 1 WHERE id = ? AND type = ?')
+          .bind(name, key, nextStatus, isDefault, JSON.stringify(data), sortOrder, mId, mType)
+          .run();
+      } catch (e: any) {
+        if (String(e?.message || '').toLowerCase().includes('unique')) {
+          return errRes(409, 'DUPLICATE_KEY', `Code/Key "${key}" already exists in ${mType}`, { key: `Code/Key "${key}" already exists` });
+        }
+        throw e;
+      }
+
+      if (mType === 'products') {
+        await addAuditLog(db, 'product.update', 'product', mId, { name, key, status: nextStatus }, authUser?.fullName || 'Owner Admin');
+      }
 
       const updated: any = await db.prepare('SELECT * FROM masters WHERE id = ? AND type = ?').bind(mId, mType).first();
       return jsonRes(mapMasterRow(updated));
@@ -5901,6 +6149,62 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
 
   // 19. /admin/audit/search (Requirement 4)
   if (path === '/admin/audit/search' || path === '/admin/audit/search/' || path.startsWith('/admin/audit/search')) {
+    if (db) {
+      try {
+        const body = method === 'POST' ? ((await request.json().catch(() => ({}))) as any) : {};
+        const clauses: string[] = [];
+        const params: any[] = [];
+        if (body.from) {
+          clauses.push('substr(at, 1, 10) >= ?');
+          params.push(String(body.from).slice(0, 10));
+        }
+        if (body.to) {
+          clauses.push('substr(at, 1, 10) <= ?');
+          params.push(String(body.to).slice(0, 10));
+        }
+        if (body.action) {
+          clauses.push('LOWER(action) LIKE ?');
+          params.push(`%${String(body.action).toLowerCase()}%`);
+        }
+        if (body.recordType) {
+          clauses.push('record_type = ?');
+          params.push(String(body.recordType));
+        }
+        if (body.recordId) {
+          clauses.push('record_id = ?');
+          params.push(String(body.recordId));
+        }
+        const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+        const limit = Math.min(200, Math.max(1, Number(body.limit) || 100));
+        const { results } = await db
+          .prepare(`SELECT * FROM audit_log ${whereSql} ORDER BY at DESC LIMIT ?`)
+          .bind(...params, limit)
+          .all();
+        const items = (results || []).map((r: any) => {
+          let changes: any[] = [];
+          try {
+            const parsed = r.changes_json ? JSON.parse(r.changes_json) : null;
+            if (Array.isArray(parsed)) changes = parsed;
+            else if (parsed && typeof parsed === 'object') {
+              changes = Object.entries(parsed).map(([field, val]) => ({ field, before: null, after: val }));
+            }
+          } catch {}
+          return {
+            id: r.id,
+            at: r.at,
+            userName: r.user_name,
+            action: r.action,
+            recordType: r.record_type,
+            recordId: r.record_id,
+            changes,
+            ipMasked: r.ip_masked || null,
+          };
+        });
+        return jsonRes({ items });
+      } catch (e) {
+        console.error('Audit search D1 error:', e);
+      }
+    }
     return jsonRes({ items: memoryStore.auditLog });
   }
 

@@ -1,18 +1,22 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { computeDocument, determineTax, formatCurrency, GST_STATES, CURRENCIES, isIntraState } from '@ss/domain';
+import { computeDocument, determineTax, findDuplicateProduct, formatCurrency, GST_STATES, CURRENCIES, isIntraState, nextServiceCode } from '@ss/domain';
 import { ApiError, get, patch, post } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { money, toPaise } from '../lib/format';
 import { useOptions } from '../features/hooks';
+import { SaveToCatalogueDialog, type CatalogueProduct } from '../features/SaveToCatalogueDialog';
+import { SearchableProductPicker } from '../features/SearchableProductPicker';
 import { Banner, Button, Dialog, Field, PageHeader, Select, Skeleton, toast } from '../ui';
 import { errorToast } from '../ui/toast';
 import { 
-  Check, FileText, Plus, Trash2, User, Users, UserSquare2, Layers, 
+  BookmarkPlus, Check, FileText, MoreHorizontal, Plus, Trash2, User, Users, UserSquare2, Layers, 
   DollarSign, ShieldCheck, Sparkles, RefreshCw, Calculator, FileCheck, Package 
 } from 'lucide-react';
 
 interface Line {
+  id?: string;
   kind: 'item' | 'heading';
   productId: string | null;
   description: string;
@@ -23,6 +27,7 @@ interface Line {
   taxRatePct: string;
   taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'non_gst' | 'zero_rated';
   hsnSac: string;
+  saveToCatalogue?: boolean;
 }
 
 const SAMPLE_PRESETS: Record<string, { label: string; lines: Line[]; partyId: string; pos: string }> = {
@@ -100,11 +105,14 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
   const isInvoice = mode === 'invoice';
   const isQuote = !isOrder && !isInvoice;
 
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const canSaveToCatalogue = user?.role !== 'viewer' && (user?.role as string) !== 'auditor';
   const productsQuery = useOptions('products');
   const unitsQuery = useOptions('units');
   const termsQuery = useOptions('termsTemplates');
   const paymentTermsQuery = useOptions('paymentTerms');
-  const company = useQuery({ queryKey: ['company'], queryFn: () => get<{ gstRegistered: boolean; stateCode: string } | null>('/admin/company').catch(() => null) });
+  const company = useQuery({ queryKey: ['company'], queryFn: () => get<{ gstRegistered: boolean; stateCode: string; baseCurrency?: string; currency?: string } | null>('/admin/company').catch(() => null) });
   const existing = useQuery({ queryKey: ['quote', id], queryFn: () => get<Record<string, unknown>>(`/quotes/${id}`), enabled: !!id && isQuote });
 
   const [partyType, setPartyType] = useState(isOrder || isInvoice ? 'customer' : (params.get('partyType') ?? 'customer'));
@@ -112,6 +120,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
   const [partySearch, setPartySearch] = useState('');
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [productSearch, setProductSearch] = useState('');
+  const [saveCatalogueLineIdx, setSaveCatalogueLineIdx] = useState<number | null>(null);
+  const [lineMenuIdx, setLineMenuIdx] = useState<number | null>(null);
 
   const newBlankItemLine = (): Line => ({
     kind: 'item',
@@ -173,18 +183,24 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     }));
   }, [parties.data]);
 
-  const availableProducts = useMemo(() => {
+  const availableProducts = useMemo<CatalogueProduct[]>(() => {
     const serverItems = productsQuery.data ?? [];
     return serverItems.map((item) => {
-      const d = (item.data as { ratePaise?: number; taxRatePct?: number; hsnSac?: string; unit?: string; description?: string }) || {};
+      const d = (item.data as { ratePaise?: number; taxRatePct?: number; taxCategory?: string; hsnSac?: string; unit?: string; description?: string }) || {};
       return {
         id: item.id,
-        label: item.label || item.name || item.id,
+        label: item.label || (item as any).name || item.id,
+        name: (item as any).name || item.label || item.id,
+        key: item.key || (item as any).key || '',
         ratePaise: Number(d.ratePaise ?? (item as any).ratePaise ?? 0),
         taxRatePct: Number(d.taxRatePct ?? (item as any).taxRatePct ?? 18),
+        taxCategory: String(d.taxCategory ?? (item as any).taxCategory ?? 'taxable'),
         hsnSac: String(d.hsnSac ?? (item as any).hsnSac ?? ''),
         unit: String(d.unit ?? (item as any).unit ?? 'Nos'),
         description: String(d.description ?? (item as any).description ?? item.label),
+        status: String((item as any).status ?? 'active'),
+        usageCount: Number((item as any).usageCount ?? 0),
+        createdAt: (item as any).createdAt || null,
       };
     });
   }, [productsQuery.data]);
@@ -196,18 +212,22 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     setPartyId(String(q.partyId));
     setValidDays(String(q.validDays ?? 15));
     setPos(String(q.placeOfSupply ?? ''));
+    if (q.currency) setDocCurrency(String(q.currency));
+    if (q.exchangeRate) setExchangeRate(String(q.exchangeRate));
     setOverall(q.overallDiscountPct ? String(q.overallDiscountPct) : '');
     setTerms(String(q.termsText ?? ''));
     setNotes(String(q.notes ?? ''));
     if (Array.isArray(q.lines) && q.lines.length > 0) {
       setLines((q.lines as Record<string, unknown>[]).map((l) => ({
+        id: l.id ? String(l.id) : undefined,
         kind: (l.kind as 'item' | 'heading') || 'item',
-        productId: (l.productId as string) ?? null,
+        productId: (l.productId as string) ?? (l.itemId as string) ?? null,
         description: String(l.description ?? ''),
         qty: String(l.qty ?? '1'),
         unit: String(l.unit ?? ''),
         rate: String(Number(l.rate || 0) / 100),
         discountPct: l.discountPct ? String(l.discountPct) : '',
+        taxCategory: (l.taxCategory as any) || 'taxable',
         taxRatePct: String(l.taxRatePct ?? 18),
         hsnSac: String(l.hsnSac ?? ''),
       })));
@@ -303,7 +323,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     );
   };
 
-  const addProductLine = (p: typeof availableProducts[0]) => {
+  const addProductLine = (p: CatalogueProduct) => {
+    const cat = (p.taxCategory as any) || 'taxable';
     setLines((ls) => [
       ...ls,
       {
@@ -314,8 +335,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
         unit: p.unit ?? 'Nos',
         rate: String(p.ratePaise / 100),
         discountPct: '',
-        taxRatePct: String(p.taxRatePct),
-        taxCategory: 'taxable',
+        taxCategory: cat,
+        taxRatePct: cat === 'taxable' ? String(p.taxRatePct) : '0',
         hsnSac: p.hsnSac ?? '',
       },
     ]);
@@ -329,6 +350,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
       setLines((ls) => ls.map((l, j) => (j === i ? { ...l, productId: null } : l)));
       return;
     }
+    const cat = (p.taxCategory as any) || 'taxable';
     setLines((ls) =>
       ls.map((l, j) =>
         j === i
@@ -337,9 +359,11 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
               productId: pid,
               description: p.description ?? p.label,
               rate: String(p.ratePaise / 100),
-              taxRatePct: String(p.taxRatePct),
+              taxCategory: cat,
+              taxRatePct: cat === 'taxable' ? String(p.taxRatePct) : '0',
               hsnSac: p.hsnSac ?? '',
               unit: p.unit ?? 'Nos',
+              saveToCatalogue: false,
             }
           : l
       )
@@ -376,7 +400,66 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
   const save = async () => {
     setBusy(true);
     setError(null);
-    const validLines = lines.filter((l) => (l.kind === 'heading' ? l.description : l.description || l.rate)).map(toBody);
+
+    // Quick-path: create catalogue items for any custom lines ticked with "Save to catalogue when I save"
+    const baseCurrency = (company.data as any)?.baseCurrency || (company.data as any)?.currency || 'INR';
+    const exRate = docCurrency !== baseCurrency ? (Number(exchangeRate) || 1) : 1;
+    let workingLines = [...lines];
+    if (canSaveToCatalogue) {
+      const existingKeys = availableProducts.map((p) => p.key);
+      let createdCount = 0;
+      for (let idx = 0; idx < workingLines.length; idx++) {
+        const l = workingLines[idx]!;
+        if (!l.productId && l.kind !== 'heading' && l.saveToCatalogue && l.description.trim() && Number(l.rate) > 0) {
+          const firstLine = l.description.trim().split(/\r?\n/)[0]!.slice(0, 120);
+          const autoKey = nextServiceCode(existingKeys);
+          existingKeys.push(autoKey);
+          const cat = l.taxCategory || 'taxable';
+          const ratePaise = Math.round(Number(l.rate) * exRate * 100);
+          try {
+            const created = await post<any>('/admin/masters/products', {
+              name: firstLine,
+              key: autoKey,
+              autoKey: true,
+              data: {
+                type: 'service',
+                description: l.description.trim(),
+                hsnSac: l.hsnSac.trim() || null,
+                unit: l.unit || 'Nos',
+                ratePaise,
+                currency: baseCurrency,
+                sourceCurrency: docCurrency,
+                sourceRate: Number(l.rate),
+                exchangeRate: exRate,
+                taxCategory: cat,
+                taxRatePct: cat === 'taxable' ? Number(l.taxRatePct) || 0 : 0,
+              },
+              source: {
+                docType: isOrder ? 'order' : isInvoice ? 'invoice' : 'quote',
+                docId: id || undefined,
+                docNumber: (existing.data as any)?.displayNumber || (existing.data as any)?.number || undefined,
+                lineId: l.id || `line-${idx + 1}`,
+              },
+            });
+            if (created?.id) {
+              workingLines[idx] = { ...l, productId: created.id, saveToCatalogue: false };
+              createdCount++;
+            }
+          } catch (catErr) {
+            errorToast(catErr);
+          }
+        }
+      }
+      if (createdCount > 0) {
+        setLines(workingLines);
+        void qc.invalidateQueries({ queryKey: ['options', 'products'], refetchType: 'all' });
+        void qc.invalidateQueries({ queryKey: ['options'], refetchType: 'all' });
+        void qc.invalidateQueries({ queryKey: ['masters', 'products'], refetchType: 'all' });
+        toast(`${createdCount} service${createdCount > 1 ? 's' : ''} added to catalogue`, 'success');
+      }
+    }
+
+    const validLines = workingLines.filter((l) => (l.kind === 'heading' ? l.description : l.description || l.rate)).map(toBody);
 
     if (isOrder) {
       const orderBody = {
@@ -700,7 +783,25 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
 
             {/* Line Cards List */}
             <div className="space-y-3.5 w-full max-w-full min-w-0">
-              {lines.map((l, i) => (
+              {lines.map((l, i) => {
+                const isCustom = !l.productId && l.kind !== 'heading';
+                const isSaveable = isCustom && Boolean(l.description.trim() && Number(l.rate) > 0);
+                const smartMatch = isCustom && l.description.trim().length >= 4
+                  ? findDuplicateProduct(
+                      { description: l.description },
+                      availableProducts.map((p) => ({
+                        id: p.id,
+                        name: p.label,
+                        key: p.key,
+                        ratePaise: p.ratePaise,
+                        hsnSac: p.hsnSac,
+                        description: p.description,
+                      })),
+                      0.85,
+                    )
+                  : null;
+
+                return (
                 <div
                   key={i}
                   className="w-full max-w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white p-3.5 sm:p-4 shadow-2xs hover:border-emerald-300 hover:shadow-xs transition-all space-y-3"
@@ -729,27 +830,63 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                     </div>
 
                     {l.kind !== 'heading' && (
-                      <div className="w-full sm:w-72 min-w-0">
-                        <select
-                          value={l.productId ?? ''}
-                          onChange={(e) => pickProduct(i, e.target.value)}
-                          className="w-full max-w-full text-xs font-semibold text-emerald-800 bg-emerald-50/50 border border-emerald-200/80 rounded-lg px-2.5 py-1.5 focus:outline-none cursor-pointer truncate"
-                        >
-                          <option value="">Custom Free Text</option>
-                          {availableProducts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:max-w-md min-w-0">
+                        <div className="flex-1 min-w-0">
+                          <SearchableProductPicker
+                            value={l.productId}
+                            products={availableProducts}
+                            onChange={(pid) => pickProduct(i, pid)}
+                          />
+                        </div>
+                        {canSaveToCatalogue && isCustom && (
+                          <button
+                            type="button"
+                            disabled={!isSaveable}
+                            title={isSaveable ? 'Save as service in catalogue' : 'Enter description and rate > 0 to save as service'}
+                            onClick={() => setSaveCatalogueLineIdx(i)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition-colors"
+                          >
+                            <BookmarkPlus size={13} />
+                            <span className="hidden sm:inline">Save as service</span>
+                          </button>
+                        )}
                       </div>
                     )}
 
-                    <div className="hidden sm:flex items-center gap-2 shrink-0">
+                    <div className="hidden sm:flex items-center gap-1.5 shrink-0 relative">
                       <span className="text-[11px] font-semibold text-slate-400">Total:</span>
                       <span className="text-xs font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-md tabular-nums">
                         {calc ? money(calc.lines[i]?.total ?? 0) : '—'}
                       </span>
+                      {canSaveToCatalogue && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setLineMenuIdx(lineMenuIdx === i ? null : i)}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                            title="Line actions"
+                          >
+                            <MoreHorizontal size={14} />
+                          </button>
+                          {lineMenuIdx === i && (
+                            <div className="absolute right-0 mt-1 w-48 rounded-xl border border-slate-200 bg-white shadow-lg py-1 z-30 text-xs">
+                              <button
+                                type="button"
+                                disabled={!isSaveable}
+                                title={isSaveable ? 'Save as service in catalogue' : 'Only non-empty custom lines can be saved'}
+                                onClick={() => {
+                                  setLineMenuIdx(null);
+                                  setSaveCatalogueLineIdx(i);
+                                }}
+                                className="w-full text-left px-3 py-1.5 hover:bg-emerald-50 text-slate-700 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <BookmarkPlus size={13} className="text-emerald-600" />
+                                <span>Save as service</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => setLines((ls) => ls.filter((_x, j) => j !== i))}
@@ -774,6 +911,36 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                       onChange={(e) => upd(i, 'description', e.target.value)}
                       className="w-full max-w-full min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 shadow-2xs font-semibold"
                     />
+                    {smartMatch && (
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-emerald-50/80 border border-emerald-200 px-2.5 py-1 text-[11px] text-emerald-900">
+                        <span>
+                          Use catalogue item: <b>{smartMatch.item.name}</b> ({money(smartMatch.item.ratePaise ?? 0)})?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => pickProduct(i, smartMatch.item.id)}
+                          className="font-bold text-emerald-700 hover:underline shrink-0"
+                        >
+                          Use item
+                        </button>
+                      </div>
+                    )}
+                    {canSaveToCatalogue && isCustom && (
+                      <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={!!l.saveToCatalogue}
+                          disabled={!isSaveable}
+                          onChange={(e) =>
+                            setLines((ls) =>
+                              ls.map((item, idx) => (idx === i ? { ...item, saveToCatalogue: e.target.checked } : item))
+                            )
+                          }
+                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:opacity-40"
+                        />
+                        <span>Save to catalogue when I save this {isOrder ? 'order' : isInvoice ? 'invoice' : 'quote'}</span>
+                      </label>
+                    )}
                   </div>
 
                   {/* Pricing & Tax Grid */}
@@ -875,7 +1042,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Bottom Add Buttons */}
@@ -1183,7 +1351,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
               {availableProducts
                 .filter((p) => {
                   const q = productSearch.toLowerCase().trim();
-                  return !q || p.label.toLowerCase().includes(q) || (p.description && p.description.toLowerCase().includes(q)) || (p.hsnSac && p.hsnSac.includes(q));
+                  return !q || p.label.toLowerCase().includes(q) || (p.key && p.key.toLowerCase().includes(q)) || (p.description && p.description.toLowerCase().includes(q)) || (p.hsnSac && p.hsnSac.includes(q));
                 })
                 .map((p) => (
                   <div
@@ -1211,6 +1379,42 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             </div>
           </div>
         </Dialog>
+      )}
+      {saveCatalogueLineIdx !== null && lines[saveCatalogueLineIdx] && (
+        <SaveToCatalogueDialog
+          open={saveCatalogueLineIdx !== null}
+          onClose={() => setSaveCatalogueLineIdx(null)}
+          line={lines[saveCatalogueLineIdx]!}
+          docCurrency={docCurrency}
+          baseCurrency={(company.data as any)?.baseCurrency || (company.data as any)?.currency || 'INR'}
+          exchangeRate={Number(exchangeRate) || 1}
+          source={{
+            docType: isOrder ? 'order' : isInvoice ? 'invoice' : 'quote',
+            docId: id || undefined,
+            docNumber: (existing.data as any)?.displayNumber || (existing.data as any)?.number || undefined,
+            lineId: lines[saveCatalogueLineIdx]?.id || `line-${saveCatalogueLineIdx + 1}`,
+          }}
+          existingProducts={availableProducts}
+          onSaved={(created, linkLine) => {
+            if (linkLine && saveCatalogueLineIdx !== null) {
+              setLines((ls) =>
+                ls.map((item, idx) =>
+                  idx === saveCatalogueLineIdx ? { ...item, productId: created.id, saveToCatalogue: false } : item
+                )
+              );
+            }
+          }}
+          onLinkExisting={(existingProd) => {
+            if (saveCatalogueLineIdx !== null) {
+              setLines((ls) =>
+                ls.map((item, idx) =>
+                  idx === saveCatalogueLineIdx ? { ...item, productId: existingProd.id, saveToCatalogue: false } : item
+                )
+              );
+              toast(`Linked to "${existingProd.label}"`, 'success');
+            }
+          }}
+        />
       )}
     </div>
   );

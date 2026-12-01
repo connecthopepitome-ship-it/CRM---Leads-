@@ -1,8 +1,9 @@
 /** SCR-028 Masters: single source of truth CRUD per type with search, validation, default & deactivate/delete. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, del, get, patch, post } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { money } from '../../lib/format';
 import { useOptions } from '../../features/hooks';
 import { Badge, Button, Card, Dialog, ErrorState, Field, Select, Skeleton, Table, Textarea, TextField, toast } from '../../ui';
@@ -26,7 +27,20 @@ const TYPES: [string, string, FieldDef[]][] = [
       { key: 'hsnSac', label: 'HSN/SAC (4-8 digits)', kind: 'text' },
       { key: 'unit', label: 'Unit', kind: 'select', optionsFrom: 'units' },
       { key: 'ratePaise', label: 'Rate (₹)', kind: 'money' },
+      {
+        key: 'taxCategory',
+        label: 'Tax Category',
+        kind: 'select',
+        options: [
+          { value: 'taxable', label: 'Taxable' },
+          { value: 'exempt', label: 'Exempt' },
+          { value: 'nil_rated', label: 'Nil-rated' },
+          { value: 'non_gst', label: 'Non-GST' },
+          { value: 'zero_rated', label: 'Zero-rated' },
+        ],
+      },
       { key: 'taxRatePct', label: 'GST %', kind: 'select', options: [0, 5, 12, 18, 28].map((r) => ({ value: String(r), label: `${r}%` })) },
+      { key: 'categoryId', label: 'Category / Group', kind: 'text' },
       { key: 'description', label: 'Description', kind: 'textarea' },
     ],
   ],
@@ -101,16 +115,32 @@ const TYPES: [string, string, FieldDef[]][] = [
   ['customerGroups', 'Customer groups', []],
 ];
 
-type Item = { id: string; name: string; key: string | null; status: string; isDefault: boolean; sortOrder?: number; data: Record<string, unknown>; version: number };
+type Item = {
+  id: string;
+  name: string;
+  key: string | null;
+  status: string;
+  isDefault: boolean;
+  sortOrder?: number;
+  data: Record<string, unknown>;
+  createdFrom?: { docType?: string; docId?: string; docNumber?: string; createdByName?: string } | null;
+  version: number;
+};
 
 export function Masters() {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const isApprover = user?.role === 'admin' || (user?.role as string) === 'owner' || user?.role === 'sales_manager';
   const [params, setParams] = useSearchParams();
   const type = params.get('type') ?? 'products';
+  const statusFilter = params.get('status') ?? '';
   const def = TYPES.find((t) => t[0] === type) ?? TYPES[0]!;
   const [search, setSearch] = useState('');
-  const [edit, setEdit] = useState<Partial<Item> | null>(null);
+  const [edit, setEdit] = useState<(Partial<Item> & { approveOnSave?: boolean }) | null>(null);
   const [deactivatePrompt, setDeactivatePrompt] = useState<Item | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCategoryOpen, setBulkCategoryOpen] = useState(false);
+  const [bulkCategoryValue, setBulkCategoryValue] = useState('');
 
   const q = useQuery({
     queryKey: ['masters', type],
@@ -142,6 +172,37 @@ export function Masters() {
     onError: errorToast,
   });
 
+  const approve = useMutation({
+    mutationFn: (i: Item) => post(`/admin/masters/${type}/${i.id}/approve`, {}),
+    onSuccess: (_res, i) => {
+      invalidate();
+      toast(`${i.name} approved`, 'success');
+    },
+    onError: errorToast,
+  });
+
+  const reject = useMutation({
+    mutationFn: (i: Item) => post(`/admin/masters/${type}/${i.id}/reject`, { reason: 'Rejected by approver' }),
+    onSuccess: (_res, i) => {
+      invalidate();
+      toast(`${i.name} rejected`, 'success');
+    },
+    onError: errorToast,
+  });
+
+  const bulkAction = useMutation({
+    mutationFn: (payload: { action: string; categoryId?: string }) =>
+      post(`/admin/masters/${type}/bulk`, { ids: selectedIds, ...payload }),
+    onSuccess: (res: any) => {
+      invalidate();
+      setSelectedIds([]);
+      setBulkCategoryOpen(false);
+      setBulkCategoryValue('');
+      toast(`Updated ${res?.updatedCount ?? 0} item(s)`, 'success');
+    },
+    onError: errorToast,
+  });
+
   const remove = useMutation({
     mutationFn: (i: Item) => del(`/admin/masters/${type}/${i.id}`),
     onSuccess: (_res, i) => {
@@ -158,7 +219,10 @@ export function Masters() {
   });
 
   const rows = useMemo(() => {
-    const items = q.data?.items ?? [];
+    let items = q.data?.items ?? [];
+    if (statusFilter) {
+      items = items.filter((i) => i.status === statusFilter);
+    }
     const term = search.trim().toLowerCase();
     if (!term) return items;
     return items.filter(
@@ -167,7 +231,9 @@ export function Masters() {
         (i.key && i.key.toLowerCase().includes(term)) ||
         JSON.stringify(i.data || {}).toLowerCase().includes(term),
     );
-  }, [q.data?.items, search]);
+  }, [q.data?.items, search, statusFilter]);
+
+  const pendingCount = useMemo(() => (q.data?.items ?? []).filter((i) => i.status === 'pending').length, [q.data?.items]);
 
   return (
     <Card
@@ -179,12 +245,13 @@ export function Masters() {
       }
     >
       <div className="mb-4 flex flex-wrap items-end gap-3">
-        <label className="flex min-w-[220px] flex-col gap-1 text-sm font-medium">
+        <label className="flex min-w-[200px] flex-col gap-1 text-sm font-medium">
           Master Type
           <Select
             value={type}
             onChange={(e) => {
               setSearch('');
+              setSelectedIds([]);
               setParams({ type: e.target.value });
             }}
           >
@@ -195,7 +262,26 @@ export function Masters() {
             ))}
           </Select>
         </label>
-        <div className="min-w-[220px] flex-1 max-w-sm">
+        {type === 'products' && (
+          <label className="flex min-w-[180px] flex-col gap-1 text-sm font-medium">
+            Status
+            <Select
+              value={statusFilter}
+              onChange={(e) => {
+                const next = new URLSearchParams(params);
+                if (e.target.value) next.set('status', e.target.value);
+                else next.delete('status');
+                setParams(next);
+              }}
+            >
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="pending">Pending approval {pendingCount > 0 ? `(${pendingCount})` : ''}</option>
+              <option value="inactive">Inactive</option>
+            </Select>
+          </label>
+        )}
+        <div className="min-w-[200px] flex-1 max-w-sm">
           <TextField
             label="Search"
             placeholder={`Filter ${def[1].toLowerCase()}...`}
@@ -204,6 +290,26 @@ export function Masters() {
           />
         </div>
       </div>
+
+      {type === 'products' && isApprover && selectedIds.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs">
+          <span className="font-semibold text-emerald-900">{selectedIds.length} selected</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" busy={bulkAction.isPending} onClick={() => bulkAction.mutate({ action: 'activate' })}>
+              Activate
+            </Button>
+            <Button size="sm" variant="secondary" busy={bulkAction.isPending} onClick={() => bulkAction.mutate({ action: 'deactivate' })}>
+              Deactivate
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setBulkCategoryOpen(true)}>
+              Change category
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>
+              Clear
+            </Button>
+          </div>
+        </div>
+      )}
 
       {q.isLoading ? (
         <Skeleton rows={6} />
@@ -214,6 +320,34 @@ export function Masters() {
           rows={rows}
           onRow={(i) => setEdit(i)}
           columns={[
+            ...(type === 'products' && isApprover
+              ? [
+                  {
+                    key: 'select',
+                    label: (
+                      <input
+                        type="checkbox"
+                        aria-label="Select all"
+                        checked={rows.length > 0 && selectedIds.length === rows.length}
+                        onChange={(e) => setSelectedIds(e.target.checked ? rows.map((r) => r.id) : [])}
+                      />
+                    ) as any,
+                    render: (i: Item) => (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${i.name}`}
+                        checked={selectedIds.includes(i.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          setSelectedIds((prev) =>
+                            e.target.checked ? [...prev, i.id] : prev.filter((id) => id !== i.id),
+                          )
+                        }
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               key: 'name',
               label: 'Name',
@@ -235,6 +369,36 @@ export function Masters() {
                 return String(val ?? '—');
               },
             })),
+            ...(type === 'products'
+              ? [
+                  {
+                    key: 'source',
+                    label: 'Source',
+                    render: (i: Item) => {
+                      const cf = (i.createdFrom || (i.data?.createdFrom as any)) as
+                        | { docType?: string; docId?: string; docNumber?: string }
+                        | undefined;
+                      if (!cf || !cf.docType || cf.docType === 'manual') {
+                        return <span className="text-xs text-muted">Manual</span>;
+                      }
+                      const labelText = `From ${cf.docType}${cf.docNumber ? ` ${cf.docNumber}` : ''}`;
+                      if (cf.docId) {
+                        const pathSeg = cf.docType === 'quote' ? 'quotes' : cf.docType === 'order' ? 'orders' : 'invoices';
+                        return (
+                          <Link
+                            to={`/sales/${pathSeg}/${cf.docId}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs font-medium text-emerald-700 hover:underline"
+                          >
+                            {labelText}
+                          </Link>
+                        );
+                      }
+                      return <span className="text-xs text-slate-600">{labelText}</span>;
+                    },
+                  },
+                ]
+              : []),
             {
               key: 'status',
               label: 'Status',
@@ -249,7 +413,20 @@ export function Masters() {
               key: 'act',
               label: 'Actions',
               render: (i) => (
-                <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                <div className="flex flex-wrap items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                  {i.status === 'pending' && isApprover && (
+                    <>
+                      <Button size="sm" variant="primary" onClick={() => approve.mutate(i)}>
+                        Approve
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setEdit({ ...i, approveOnSave: true })}>
+                        Edit &amp; approve
+                      </Button>
+                      <Button size="sm" variant="ghost" className="text-red-600" onClick={() => reject.mutate(i)}>
+                        Reject
+                      </Button>
+                    </>
+                  )}
                   <Button size="sm" variant="ghost" onClick={() => setEdit(i)}>
                     Edit
                   </Button>
@@ -258,9 +435,11 @@ export function Masters() {
                       Set default
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" onClick={() => toggle.mutate(i)}>
-                    {i.status === 'active' ? 'Deactivate' : 'Activate'}
-                  </Button>
+                  {i.status !== 'pending' && (
+                    <Button size="sm" variant="ghost" onClick={() => toggle.mutate(i)}>
+                      {i.status === 'active' ? 'Deactivate' : 'Activate'}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -279,6 +458,34 @@ export function Masters() {
       )}
 
       {edit && <EditDialog type={type} fields={def[2]} item={edit} onClose={() => setEdit(null)} onSaved={invalidate} />}
+
+      {bulkCategoryOpen && (
+        <Dialog
+          open
+          onClose={() => setBulkCategoryOpen(false)}
+          title="Change category for selected items"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setBulkCategoryOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                busy={bulkAction.isPending}
+                onClick={() => bulkAction.mutate({ action: 'change_category', categoryId: bulkCategoryValue.trim() })}
+              >
+                Apply
+              </Button>
+            </>
+          }
+        >
+          <TextField
+            label="Category / Group"
+            value={bulkCategoryValue}
+            placeholder="e.g. Web Services"
+            onChange={(e) => setBulkCategoryValue(e.target.value)}
+          />
+        </Dialog>
+      )}
 
       {deactivatePrompt && (
         <Dialog
@@ -321,7 +528,7 @@ function EditDialog({
 }: {
   type: string;
   fields: FieldDef[];
-  item: Partial<Item>;
+  item: Partial<Item> & { approveOnSave?: boolean };
   onClose(): void;
   onSaved(): void;
 }) {
@@ -339,6 +546,7 @@ function EditDialog({
         if (fd.kind === 'money') return [fd.key, raw !== undefined && raw !== null ? String(Number(raw) / 100) : ''];
         if (fd.kind === 'bool') return [fd.key, raw !== false];
         if (fd.key === 'type' && !raw && type === 'products') return [fd.key, 'service'];
+        if (fd.key === 'taxCategory' && !raw && type === 'products') return [fd.key, 'taxable'];
         if (fd.key === 'taxRatePct' && (raw === undefined || raw === null) && type === 'products') return [fd.key, '18'];
         if (fd.key === 'unit' && !raw && type === 'products') return [fd.key, 'Nos'];
         return [fd.key, raw !== undefined && raw !== null ? String(raw) : ''];
@@ -360,7 +568,11 @@ function EditDialog({
         if (!/^\d+(\.\d{1,2})?$/.test(rateStr)) {
           throw new Error('Rate can have at most 2 decimal places');
         }
+        const taxCat = String(data.taxCategory || 'taxable');
         const hsn = String(data.hsnSac ?? '').trim();
+        if (taxCat === 'taxable' && !hsn) {
+          throw new Error('HSN/SAC is required for taxable items');
+        }
         if (hsn && !/^\d{4,8}$/.test(hsn)) {
           throw new Error('HSN/SAC must be 4 to 8 digits');
         }
@@ -382,11 +594,14 @@ function EditDialog({
         isDefault,
         ...(sortOrder !== '' ? { sortOrder: Number(sortOrder) } : {}),
       };
+      if (item.id && item.approveOnSave) {
+        return post(`/admin/masters/${type}/${item.id}/approve`, body);
+      }
       return item.id ? patch(`/admin/masters/${type}/${item.id}`, body) : post(`/admin/masters/${type}`, body);
     },
     onSuccess: () => {
       onSaved();
-      toast('Saved', 'success');
+      toast(item.approveOnSave ? 'Approved & saved' : 'Saved', 'success');
       onClose();
     },
     onError: (e: unknown) => {

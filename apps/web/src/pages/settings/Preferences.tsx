@@ -132,6 +132,7 @@ export function Preferences() {
   const currentMode = (mode.data as any)?.data?.mode ?? (mode.data as any)?.mode ?? 'solo';
   const showOrders = !!((modules.data as any)?.data?.orders ?? (modules.data as any)?.orders ?? true);
   const execPayments = !!((perms.data as any)?.data?.execPaymentsEnabled ?? (perms.data as any)?.execPaymentsEnabled ?? true);
+  const execDirectProducts = !!((sales.data as any)?.data?.salesExecCanCreateProductsDirectly ?? (sales.data as any)?.salesExecCanCreateProductsDirectly ?? false);
 
   return (
     <div className="flex flex-col gap-4">
@@ -205,6 +206,17 @@ export function Preferences() {
             onChange={(e) => saveSection.mutate({ section: 'permissions', data: { execPaymentsEnabled: e.target.checked } })}
           />{' '}
           Sales executives can record payments
+        </label>
+        <label className="flex min-h-touch items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={execDirectProducts}
+            onChange={(e) => {
+              const prevSales = (sales.data as any)?.data ?? sales.data ?? {};
+              saveSection.mutate({ section: 'sales', data: { ...prevSales, salesExecCanCreateProductsDirectly: e.target.checked } });
+            }}
+          />{' '}
+          Sales executives can add catalogue items directly (otherwise submitted for approval)
         </label>
       </Card>
 

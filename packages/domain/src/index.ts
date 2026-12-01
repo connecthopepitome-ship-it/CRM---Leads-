@@ -16,3 +16,4 @@ export * from './privacy.js';
 export * from './search.js';
 export * from './audit.js';
 export * from './branding.js';
+export * from './products.js';
