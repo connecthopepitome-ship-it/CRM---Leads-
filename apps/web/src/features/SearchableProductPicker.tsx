@@ -5,11 +5,12 @@ import type { CatalogueProduct } from './SaveToCatalogueDialog';
 
 interface Props {
   value: string | null;
+  fallbackLabel?: string | null;
   products: CatalogueProduct[];
   onChange: (productId: string) => void;
 }
 
-export function SearchableProductPicker({ value, products, onChange }: Props) {
+export function SearchableProductPicker({ value, fallbackLabel, products, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const ref = useRef<HTMLDivElement>(null);
@@ -58,6 +59,8 @@ export function SearchableProductPicker({ value, products, onChange }: Props) {
                 </span>
               )}
             </>
+          ) : value && fallbackLabel ? (
+            fallbackLabel
           ) : (
             'Custom Free Text'
           )}

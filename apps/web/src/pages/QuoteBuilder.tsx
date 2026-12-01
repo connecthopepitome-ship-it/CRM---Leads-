@@ -19,6 +19,7 @@ interface Line {
   id?: string;
   kind: 'item' | 'heading';
   productId: string | null;
+  productLabel?: string | null;
   description: string;
   qty: string;
   unit: string;
@@ -897,6 +898,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                         <div className="flex-1 min-w-0">
                           <SearchableProductPicker
                             value={l.productId}
+                            fallbackLabel={l.productLabel}
                             products={availableProducts}
                             onChange={(pid) => pickProduct(i, pid)}
                           />
@@ -1462,7 +1464,9 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             if (linkLine && saveCatalogueLineIdx !== null) {
               setLines((ls) =>
                 ls.map((item, idx) =>
-                  idx === saveCatalogueLineIdx ? { ...item, productId: created.id, saveToCatalogue: false } : item
+                  idx === saveCatalogueLineIdx
+                    ? { ...item, productId: created.id, productLabel: created.name, saveToCatalogue: false }
+                    : item
                 )
               );
             }
@@ -1471,7 +1475,9 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             if (saveCatalogueLineIdx !== null) {
               setLines((ls) =>
                 ls.map((item, idx) =>
-                  idx === saveCatalogueLineIdx ? { ...item, productId: existingProd.id, saveToCatalogue: false } : item
+                  idx === saveCatalogueLineIdx
+                    ? { ...item, productId: existingProd.id, productLabel: existingProd.label, saveToCatalogue: false }
+                    : item
                 )
               );
               toast(`Linked to "${existingProd.label}"`, 'success');

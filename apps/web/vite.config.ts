@@ -28,8 +28,7 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/masters/'),
-            handler: 'StaleWhileRevalidate',
-            options: { cacheName: 'lookups' },
+            handler: 'NetworkOnly',
           },
         ],
       },
