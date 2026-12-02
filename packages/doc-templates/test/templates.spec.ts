@@ -198,7 +198,9 @@ describe('document templates', () => {
       },
     });
 
-    expect(html).toContain('BILL OF SUPPLY');
+    expect(html).toContain('INVOICE');
+    expect(html).toContain('Supplier not registered under GST — no GST charged');
+    expect(html).not.toContain('BILL OF SUPPLY');
     expect(html).not.toContain('GSTIN:');
     expect(html).not.toContain('<th class="r">CGST</th>');
     expect(html).not.toContain('<th class="r">IGST</th>');
@@ -256,5 +258,54 @@ describe('document templates', () => {
     expect(html).toContain('Unregistered');
     expect(html).toContain('<b>Website Redesign Package</b>');
     expect(html).toContain('Responsive 10-page marketing site with CMS');
+  });
+
+  it('renders INVOICE and unregistered note (not BILL OF SUPPLY or Taxable) when company is not tax-registered', async () => {
+    const html = await renderDocumentHtml(base({
+      kind: 'tax_invoice',
+      title: 'TAX INVOICE',
+      company: {
+        legalName: 'Tax Free Services',
+        address: 'Bengaluru, Karnataka',
+        stateCode: '29',
+        taxRegistered: false,
+        unregisteredInvoiceTitle: 'INVOICE',
+      },
+      lines: [
+        {
+          kind: 'item',
+          description: 'Design Retainer',
+          hsnSac: '',
+          qty: 1,
+          unit: 'Nos',
+          rate: 500000,
+          discount: 0,
+          taxable: 500000,
+          taxRatePct: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          total: 500000,
+        },
+      ],
+      totals: {
+        subTotal: 500000,
+        discountTotal: 0,
+        taxable: 500000,
+        cgst: 0,
+        sgst: 0,
+        igst: 0,
+        roundOff: 0,
+        grandTotal: 500000,
+        inWords: 'Rupees Five Thousand Only',
+      },
+    }));
+
+    expect(html).toContain('INVOICE');
+    expect(html).toContain('Supplier not registered under GST — no GST charged');
+    expect(html).not.toContain('TAX INVOICE');
+    expect(html).not.toContain('BILL OF SUPPLY');
+    expect(html).not.toContain('Net Taxable Value');
+    expect(html).toContain('<th class="r col-taxable">Amount</th>');
   });
 });

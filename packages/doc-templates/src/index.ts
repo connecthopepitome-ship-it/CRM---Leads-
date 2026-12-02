@@ -26,6 +26,7 @@ export interface DocCompany {
   currency?: string;
   taxRegime?: 'IN_GST' | 'AE_VAT' | 'NONE';
   taxRegistered?: boolean;
+  unregisteredInvoiceTitle?: string | null;
   gstin?: string | null;
   trn?: string | null;
   pan?: string | null;
@@ -556,10 +557,17 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
     `
     : '';
 
-  const docTitle = d.title || TITLES[d.kind] || 'DOCUMENT';
+  let docTitle = d.title || TITLES[d.kind] || 'DOCUMENT';
+  if (!isTaxRegistered && (d.kind === 'tax_invoice' || d.kind === 'bill_of_supply')) {
+    docTitle = (d.title && !['TAX INVOICE', 'BILL OF SUPPLY', 'SALES ORDER', 'QUOTATION'].includes(d.title.toUpperCase()))
+      ? d.title
+      : (co.unregisteredInvoiceTitle || 'INVOICE');
+  }
   let docSubtitle = d.subtitle;
   if (!docSubtitle) {
-    if (d.taxTreatment === 'export_lut') {
+    if (!isTaxRegistered && (d.kind === 'tax_invoice' || d.kind === 'bill_of_supply')) {
+      docSubtitle = 'Supplier not registered under GST — no GST charged';
+    } else if (d.taxTreatment === 'export_lut') {
       docSubtitle = 'Supply meant for export under LUT without payment of integrated tax';
     } else if (d.taxTreatment === 'export_igst') {
       docSubtitle = 'Supply meant for export on payment of integrated tax';
@@ -567,7 +575,7 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
       docSubtitle = 'Supply to SEZ unit/developer under LUT without payment of integrated tax';
     } else if (d.taxTreatment === 'sez_igst') {
       docSubtitle = 'Supply to SEZ unit/developer on payment of integrated tax';
-    } else if (d.taxTreatment === 'bill_of_supply' || !isTaxRegistered) {
+    } else if (d.taxTreatment === 'bill_of_supply' || d.kind === 'bill_of_supply') {
       docSubtitle = 'Supply of Goods / Services (Bill of Supply)';
     } else {
       docSubtitle = SUBTITLES[d.kind] || '';
@@ -741,7 +749,7 @@ export async function renderDocumentHtml(d: DocInput): Promise<string> {
               <th class="r col-qty">Qty</th>
               <th class="r col-rate">Unit Rate</th>
               <th class="r col-disc">Disc.</th>
-              <th class="r col-taxable">Taxable</th>
+              <th class="r col-taxable">${gst ? 'Taxable' : 'Amount'}</th>
               ${taxHeaders}
               <th class="r col-total">Total (${esc(sym)})</th>
             </tr>

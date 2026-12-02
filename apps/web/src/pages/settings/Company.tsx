@@ -5,7 +5,7 @@ import { GST_STATES, COUNTRIES, COUNTRY_LIST, CURRENCIES, UAE_EMIRATES, validate
 import { get, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useAction } from '../../features/hooks';
-import { Button, Card, SelectField, TextField, toast } from '../../ui';
+import { Banner, Button, Card, SelectField, TextField, toast } from '../../ui';
 import { errorToast } from '../../ui/toast';
 
 export function Company() {
@@ -36,6 +36,7 @@ export function Company() {
     lutNumber: '',
     lutValidFrom: '',
     lutValidTo: '',
+    unregisteredInvoiceTitle: 'INVOICE',
   });
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export function Company() {
         lutNumber: String(d.lutNumber ?? ''),
         lutValidFrom: String(d.lutValidFrom ?? ''),
         lutValidTo: String(d.lutValidTo ?? ''),
+        unregisteredInvoiceTitle: String(d.unregisteredInvoiceTitle ?? 'INVOICE'),
       });
       setLogo((d.logoDataUrl as string | null) ?? null);
     }
@@ -162,17 +164,29 @@ export function Company() {
         lutNumber: f.lutNumber || null,
         lutValidFrom: f.lutValidFrom || null,
         lutValidTo: f.lutValidTo || null,
+        unregisteredInvoiceTitle: (f.unregisteredInvoiceTitle || '').trim() || 'INVOICE',
         logoDataUrl: logo,
       });
     },
-    [['company'], ['app-config']],
+    [['company'], ['app-config'], ['appConfig']],
     () => toast('Company settings saved successfully')
   );
 
   const ro = !perm('settings:write');
+  const gstinMissingOrInvalid =
+    f.taxRegistered === 'yes' &&
+    f.country === 'IN' &&
+    (!f.gstin || f.gstin === '29ABCDE1234F1Z5' || f.gstin === '29ABCDE1234F1ZW' || !!validateGstin(f.gstin, f.stateCode));
 
   return (
     <Card title="Company profile & Tax Settings">
+      {gstinMissingOrInvalid && (
+        <div className="mb-4">
+          <Banner tone="warning">
+            <strong>GST registered but GSTIN missing — invoices are blocked.</strong> Your company is marked as GST registered, but a valid non-placeholder GSTIN is not configured. Tax invoices cannot be issued until a valid GSTIN is saved.
+          </Banner>
+        </div>
+      )}
       <fieldset disabled={ro} className="grid gap-3 md:grid-cols-2">
         <TextField label="Legal name" required value={f.legalName} onChange={(e) => setF((x) => ({ ...x, legalName: e.target.value }))} />
         <TextField label="Trade name" value={f.tradeName} onChange={(e) => setF((x) => ({ ...x, tradeName: e.target.value }))} />
@@ -208,9 +222,18 @@ export function Company() {
           onChange={(e) => setF((x) => ({ ...x, taxRegistered: e.target.value }))}
           options={[
             { value: 'yes', label: 'Yes — Tax Registered (Issue Tax Invoices)' },
-            { value: 'no', label: 'No — Not Registered (Issue Bills of Supply)' },
+            { value: 'no', label: 'No — Not Registered (Issue Tax-Free Invoices)' },
           ]}
         />
+
+        {f.taxRegistered === 'no' && (
+          <TextField
+            label="Unregistered Invoice Title"
+            value={f.unregisteredInvoiceTitle}
+            onChange={(e) => setF((x) => ({ ...x, unregisteredInvoiceTitle: e.target.value }))}
+            placeholder="INVOICE"
+          />
+        )}
 
         {f.taxRegistered === 'yes' && f.country === 'IN' && (
           <>

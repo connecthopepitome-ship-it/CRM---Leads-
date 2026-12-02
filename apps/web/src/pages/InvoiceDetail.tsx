@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { renderTemplate } from '@ss/domain';
 import { api, get, post } from '../lib/api';
+import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
 import { date, money } from '../lib/format';
 import { DocPreview } from '../features/DocPreview';
@@ -144,6 +145,8 @@ export default function InvoiceDetail() {
   if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
 
   const i = q.data;
+  const cfg = useAppConfig().data;
+  const isTaxReg = cfg?.gstRegistered !== false;
   const cData = cust.data;
   const draft = i.status === 'draft';
   const live = ['issued', 'partly_paid'].includes(i.status);
@@ -178,11 +181,24 @@ export default function InvoiceDetail() {
       {/* ============================================================== */}
       <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 border-b border-[#DCE7D9]/60 pb-5">
         <div className="w-full md:w-auto min-w-0 max-w-full">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
             <span className="text-[10px] uppercase font-bold tracking-wider text-[#778477]">
-              {i.type === 'proforma' ? 'Proforma Invoice' : 'Tax Invoice'}
+              {!isTaxReg
+                ? (cfg?.unregisteredInvoiceTitle || 'Invoice')
+                : i.type === 'proforma'
+                ? 'Proforma Invoice'
+                : i.type === 'bill_of_supply'
+                ? 'Bill of Supply'
+                : i.type === 'export_invoice'
+                ? 'Export Invoice'
+                : 'Tax Invoice'}
             </span>
             <Badge status={i.status} />
+            {!isTaxReg && (
+              <span className="text-[11px] font-medium text-[#778477]">
+                · Supplier not registered under GST — no GST charged
+              </span>
+            )}
           </div>
 
           <h1
@@ -578,11 +594,11 @@ export default function InvoiceDetail() {
           <Card title="Invoice Summary">
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between text-[#778477]">
-                <span>Net Taxable Value</span>
+                <span>{isTaxReg ? 'Net Taxable Value' : 'Subtotal'}</span>
                 <span className="font-mono font-semibold text-[#202820]">{money(taxable || subTotal)}</span>
               </div>
 
-              {((i.totals as any)?.exemptTotal || 0) > 0 && (
+              {isTaxReg && ((i.totals as any)?.exemptTotal || 0) > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>Exempt / Nil / Non-GST</span>
                   <span className="font-mono font-medium text-[#202820]">{money((i.totals as any).exemptTotal)}</span>
@@ -596,21 +612,21 @@ export default function InvoiceDetail() {
                 </div>
               )}
 
-              {cgst > 0 && (
+              {isTaxReg && cgst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>CGST (9%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(cgst)}</span>
                 </div>
               )}
 
-              {sgst > 0 && (
+              {isTaxReg && sgst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>SGST (9%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(sgst)}</span>
                 </div>
               )}
 
-              {igst > 0 && (
+              {isTaxReg && igst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>IGST (18%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(igst)}</span>

@@ -11,6 +11,11 @@ export interface AppConfig {
   mode: 'solo' | 'team';
   modules: { orders: boolean; sheetSync: boolean; webForm: boolean };
   gstRegistered: boolean;
+  taxRegistered?: boolean;
+  taxRegime?: string;
+  gstin?: string | null;
+  stateCode?: string;
+  unregisteredInvoiceTitle?: string;
 }
 
 export function useAppConfig() {

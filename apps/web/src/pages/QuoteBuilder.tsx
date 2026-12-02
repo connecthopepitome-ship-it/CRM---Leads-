@@ -280,6 +280,8 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
     hsnSac: l.hsnSac || null,
   });
 
+  const isTaxReg = (company.data as any)?.taxRegistered !== false && (company.data as any)?.gstRegistered !== false;
+
   const taxDet = useMemo(() => {
     return determineTax({
       company: {
@@ -451,7 +453,7 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
             name: firstLine,
             hsnSac: l.hsnSac,
             ratePaise,
-            taxCategory: cat,
+            taxCategory: isTaxReg ? cat : 'non_gst',
           });
           if (Object.keys(fieldErrors).length > 0) {
             const msg = `Line #${idx + 1} (${firstLine}): ${Object.values(fieldErrors)[0]}`;
@@ -1078,39 +1080,43 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">Tax Category</label>
-                        <select
-                          value={l.taxCategory || 'taxable'}
-                          onChange={(e) => upd(i, 'taxCategory' as any, e.target.value)}
-                          className="w-full min-h-[36px] rounded-xl border border-slate-200 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 shadow-2xs cursor-pointer font-medium"
-                        >
-                          <option value="taxable">Taxable</option>
-                          <option value="exempt">Exempt</option>
-                          <option value="nil_rated">Nil-rated</option>
-                          <option value="non_gst">Non-GST</option>
-                          <option value="zero_rated">Zero-rated</option>
-                        </select>
-                      </div>
+                      {isTaxReg && (
+                        <>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Tax Category</label>
+                            <select
+                              value={l.taxCategory || 'taxable'}
+                              onChange={(e) => upd(i, 'taxCategory' as any, e.target.value)}
+                              className="w-full min-h-[36px] rounded-xl border border-slate-200 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 shadow-2xs cursor-pointer font-medium"
+                            >
+                              <option value="taxable">Taxable</option>
+                              <option value="exempt">Exempt</option>
+                              <option value="nil_rated">Nil-rated</option>
+                              <option value="non_gst">Non-GST</option>
+                              <option value="zero_rated">Zero-rated</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Tax Rate %</label>
+                            <select
+                              value={l.taxRatePct}
+                              disabled={l.taxCategory && l.taxCategory !== 'taxable'}
+                              onChange={(e) => upd(i, 'taxRatePct', e.target.value)}
+                              className="w-full min-h-[36px] rounded-xl border border-slate-200 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 shadow-2xs cursor-pointer font-semibold disabled:bg-slate-50 disabled:text-slate-400"
+                            >
+                              <option value="0">0% Zero</option>
+                              <option value="5">5% Standard</option>
+                              <option value="12">12% Standard</option>
+                              <option value="18">18% Standard</option>
+                              <option value="28">28% High Slab</option>
+                            </select>
+                          </div>
+                        </>
+                      )}
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">Tax Rate %</label>
-                        <select
-                          value={l.taxRatePct}
-                          disabled={l.taxCategory && l.taxCategory !== 'taxable'}
-                          onChange={(e) => upd(i, 'taxRatePct', e.target.value)}
-                          className="w-full min-h-[36px] rounded-xl border border-slate-200 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 shadow-2xs cursor-pointer font-semibold disabled:bg-slate-50 disabled:text-slate-400"
-                        >
-                          <option value="0">0% Zero</option>
-                          <option value="5">5% Standard</option>
-                          <option value="12">12% Standard</option>
-                          <option value="18">18% Standard</option>
-                          <option value="28">28% High Slab</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">HSN / SAC</label>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">HSN / SAC (Optional)</label>
                         <input
                           type="text"
                           placeholder="997331"
@@ -1349,32 +1355,32 @@ export default function QuoteBuilder({ mode: initialMode }: QuoteBuilderProps) {
                 )}
 
                 <div className="flex justify-between items-center text-[#778477]">
-                  <span>Net Taxable Value</span>
+                  <span>{isTaxReg ? 'Net Taxable Value' : 'Subtotal'}</span>
                   <span className="font-semibold text-[#202820] tabular-nums">{money(t!.taxable)}</span>
                 </div>
 
-                {((t as any)?.exemptTotal || 0) > 0 && (
+                {isTaxReg && ((t as any)?.exemptTotal || 0) > 0 && (
                   <div className="flex justify-between items-center text-[#778477]">
                     <span>Exempt / Nil / Non-GST</span>
                     <span className="font-semibold text-[#202820] tabular-nums">{money((t as any).exemptTotal)}</span>
                   </div>
                 )}
 
-                {t!.cgst > 0 && (
+                {isTaxReg && t!.cgst > 0 && (
                   <div className="flex justify-between items-center text-[#778477]">
                     <span>CGST (9%)</span>
                     <span className="font-medium text-[#202820] tabular-nums">{money(t!.cgst)}</span>
                   </div>
                 )}
 
-                {t!.sgst > 0 && (
+                {isTaxReg && t!.sgst > 0 && (
                   <div className="flex justify-between items-center text-[#778477]">
                     <span>SGST (9%)</span>
                     <span className="font-medium text-[#202820] tabular-nums">{money(t!.sgst)}</span>
                   </div>
                 )}
 
-                {t!.igst > 0 && (
+                {isTaxReg && t!.igst > 0 && (
                   <div className="flex justify-between items-center text-[#778477]">
                     <span>IGST (18%)</span>
                     <span className="font-medium text-[#202820] tabular-nums">{money(t!.igst)}</span>

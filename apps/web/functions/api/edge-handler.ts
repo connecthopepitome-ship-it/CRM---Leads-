@@ -834,7 +834,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         }
       } catch { }
     }
-    return jsonRes({
+    const comp = await getCompanySettings(db);
+    const isTaxReg = Boolean(comp.taxRegistered);
+    return new Response(JSON.stringify({
       clientName: 'CRMH',
       mode: currentMode,
       modules: { orders: true, leads: true, customers: true, quotes: true, invoices: true, payments: true, sheetSync: true, webForm: true },
@@ -848,9 +850,20 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       },
       sla: { minutes: 15, calendar: { start: '09:00', end: '19:00', days: [1, 2, 3, 4, 5, 6] } },
       branding: { name: 'SaleSphere', logoUrl: null, primaryColor: '#3D7952' },
-      gstRegistered: true,
-      stateCode: '29',
+      gstRegistered: isTaxReg,
+      taxRegistered: isTaxReg,
+      taxRegime: comp.taxRegime || 'IN_GST',
+      gstin: isTaxReg ? (comp.gstin || null) : null,
+      stateCode: comp.stateCode || '29',
+      unregisteredInvoiceTitle: comp.unregisteredInvoiceTitle || 'INVOICE',
       salesExecCanCreateProductsDirectly,
+    }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+      },
     });
   }
 
@@ -3619,15 +3632,32 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
     const docCurrency = ord.currency || 'INR';
     const exchangeRate = Number(ord.exchangeRate) || 1;
     const baseGrandTotal = Number(ord.baseGrandTotal) || Number(grandTotal * exchangeRate);
+    const company = await getCompanySettings(db);
     const ordTreatment = (ord as any).treatment;
-    const invType = ordTreatment === 'export_lut' || ordTreatment === 'export_igst' ? 'export_invoice' : (ordTreatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice');
+    const invType = company.taxRegistered === false
+      ? 'bill_of_supply'
+      : (ordTreatment === 'export_lut' || ordTreatment === 'export_igst' ? 'export_invoice' : (ordTreatment === 'bill_of_supply' ? 'bill_of_supply' : 'tax_invoice'));
     if (invType !== 'bill_of_supply') {
-      const company = await getCompanySettings(db);
       const gstinBlock = assertValidCompanyTaxRegistration(company);
       if (gstinBlock) {
         return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Company GSTIN required', status: 422, code: 'COMPANY_GSTIN_REQUIRED', message: gstinBlock }, 422);
       }
     }
+    let resolvedOrdPos = (ord as any).placeOfSupply || null;
+    if (!resolvedOrdPos && ord.customerId && db) {
+      try {
+        const custRow: any = await db.prepare('SELECT country, state, gstin, data_json FROM customers WHERE id = ?').bind(ord.customerId).first();
+        if (custRow) {
+          const cd = custRow.data_json ? JSON.parse(custRow.data_json) : {};
+          resolvedOrdPos = (custRow.country || cd.country || 'IN') !== 'IN'
+            ? '96'
+            : resolveStateAndCode(custRow.state || cd.billing?.state, cd.stateCode || cd.billing?.stateCode, custRow.gstin).code;
+        }
+      } catch {}
+    }
+    const invTitle = company.taxRegistered === false
+      ? (company.unregisteredInvoiceTitle || 'INVOICE')
+      : (invType === 'bill_of_supply' ? 'BILL OF SUPPLY' : (invType === 'export_invoice' && ordTreatment === 'export_lut' ? 'EXPORT INVOICE' : 'TAX INVOICE'));
 
     const newInv = {
       id: newInvId,
@@ -3648,12 +3678,12 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       totals: ord.totals,
       baseTotals: (ord as any).baseTotals || null,
       lines: updatedLines,
-      placeOfSupply: (ord as any).placeOfSupply || null,
+      placeOfSupply: resolvedOrdPos,
       currency: docCurrency,
       exchangeRate,
       baseGrandTotal,
       treatment: ordTreatment || null,
-      title: (ord as any).title || null,
+      title: invTitle,
       lutText: (ord as any).lutText || null,
       pdf: { status: 'ready' },
       creditNotes: [],
@@ -3684,9 +3714,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             lines: newInv.lines,
             totals: newInv.totals,
             baseTotals: (ord as any).baseTotals || null,
-            placeOfSupply: (ord as any).placeOfSupply || null,
+            placeOfSupply: resolvedOrdPos,
             treatment: (ord as any).treatment || null,
-            title: (ord as any).title || null,
+            title: invTitle,
             lutText: (ord as any).lutText || null,
             orderId: oid,
             orderNumber: ord.number,
@@ -4292,6 +4322,12 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               credited: r.credited_amount,
               balanceDue: r.balance_due,
               totals: d.totals || { grandTotal: r.grand_total },
+              baseTotals: d.baseTotals || null,
+              placeOfSupply: d.placeOfSupply || r.place_of_supply || null,
+              currency: r.currency || d.currency || 'INR',
+              exchangeRate: r.exchange_rate || d.exchangeRate || 1,
+              treatment: d.treatment || null,
+              title: d.title || null,
               lines: d.lines || [],
               pdf: { status: 'ready' },
               creditNotes,
@@ -5405,9 +5441,15 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       if (inv.order_id || inv.orderId) refs.push({ label: 'Sales Order', value: inv.order_number || dataJson.orderNumber || inv.order_id || inv.orderId });
       if (inv.quote_id || inv.quoteId) refs.push({ label: 'Quotation', value: inv.quote_number || dataJson.quoteNumber || inv.quote_id || inv.quoteId });
 
-      let docTitle = inv.title || dataJson.title;
-      if (!docTitle) {
-        if (inv.type === 'bill_of_supply' || !companySettings.taxRegistered) {
+      const rawTitle = inv.title || dataJson.title;
+      const validInvTitle = rawTitle && !['SALES ORDER', 'QUOTATION'].includes(String(rawTitle).toUpperCase()) ? rawTitle : null;
+      let docTitle = validInvTitle;
+      if (!companySettings.taxRegistered) {
+        docTitle = (validInvTitle && !['TAX INVOICE', 'BILL OF SUPPLY'].includes(String(validInvTitle).toUpperCase()))
+          ? validInvTitle
+          : (companySettings.unregisteredInvoiceTitle || 'INVOICE');
+      } else if (!docTitle) {
+        if (inv.type === 'bill_of_supply' || dataJson.treatment === 'bill_of_supply') {
           docTitle = 'BILL OF SUPPLY';
         } else if (dataJson.treatment === 'export_lut') {
           docTitle = 'EXPORT INVOICE';
@@ -5420,7 +5462,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       const invExchangeRate = Number(inv.exchange_rate || dataJson.exchangeRate || 1);
 
       const docInput: DocInput = {
-        kind: inv.type === 'bill_of_supply' || !companySettings.taxRegistered ? 'bill_of_supply' : 'tax_invoice',
+        kind: companySettings.taxRegistered && (inv.type === 'bill_of_supply' || dataJson.treatment === 'bill_of_supply') ? 'bill_of_supply' : 'tax_invoice',
         title: docTitle,
         currency: invCurrency,
         exchangeRate: invExchangeRate,
@@ -5926,6 +5968,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
         country,
         taxRegime,
         taxRegistered,
+        gstRegistered: taxRegistered,
+        unregisteredInvoiceTitle: (body.unregisteredInvoiceTitle || '').trim() || 'INVOICE',
         currency: body.currency || (country === 'IN' ? 'INR' : (country === 'AE' ? 'AED' : 'USD')),
       });
 

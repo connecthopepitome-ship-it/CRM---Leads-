@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, api, get, post } from '../lib/api';
+import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
 import { date, money, relative } from '../lib/format';
 import { useAction } from '../features/hooks';
@@ -80,6 +81,8 @@ export default function QuoteDetail() {
   const [isConverting, setIsConverting] = useState(false);
   const [gstinError, setGstinError] = useState<string | null>(null);
   const inv = ['quote', id];
+  const cfg = useAppConfig().data;
+  const isTaxReg = cfg?.gstRegistered !== false;
 
   const send = useAction((channel: string) => post<{ status: string; number?: string; shareUrl?: string; waUrl?: string }>(`/quotes/${id}/send`, { channel }), [inv, ['sales']], (r) => {
     if (r.status === 'pending_approval') return toast('Sent for discount approval', 'info');
@@ -645,11 +648,11 @@ export default function QuoteDetail() {
           <Card title="Quotation Summary">
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between text-[#778477]">
-                <span>Net Taxable Value</span>
+                <span>{isTaxReg ? 'Net Taxable Value' : 'Subtotal'}</span>
                 <span className="font-mono font-semibold text-[#202820]">{money(taxable || subTotal)}</span>
               </div>
 
-              {((d.totals as any)?.exemptTotal || 0) > 0 && (
+              {isTaxReg && ((d.totals as any)?.exemptTotal || 0) > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>Exempt / Nil / Non-GST</span>
                   <span className="font-mono font-medium text-[#202820]">{money((d.totals as any).exemptTotal)}</span>
@@ -663,21 +666,21 @@ export default function QuoteDetail() {
                 </div>
               )}
 
-              {cgst > 0 && (
+              {isTaxReg && cgst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>CGST (9%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(cgst)}</span>
                 </div>
               )}
 
-              {sgst > 0 && (
+              {isTaxReg && sgst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>SGST (9%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(sgst)}</span>
                 </div>
               )}
 
-              {igst > 0 && (
+              {isTaxReg && igst > 0 && (
                 <div className="flex items-center justify-between text-[#778477]">
                   <span>IGST (18%)</span>
                   <span className="font-mono font-medium text-[#202820]">{money(igst)}</span>

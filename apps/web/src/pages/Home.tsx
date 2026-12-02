@@ -26,12 +26,14 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { get, patch } from '../lib/api';
+import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
 import { dateTime, money } from '../lib/format';
-import { toast } from '../ui';
+import { Banner, toast } from '../ui';
 
 export default function Home() {
   const { user } = useAuth();
+  const cfg = useAppConfig().data;
   const nav = useNavigate();
   const qc = useQueryClient();
 
@@ -163,6 +165,18 @@ export default function Home() {
 
   return (
     <div className="space-y-6 pb-8">
+      {cfg?.gstRegistered && (!cfg.gstin || cfg.gstin === '29ABCDE1234F1Z5' || cfg.gstin === '29ABCDE1234F1ZW') && (
+        <Banner
+          tone="warning"
+          action={
+            <Link to="/settings/company" className="rounded-lg bg-amber-900/10 px-3 py-1.5 text-xs font-semibold hover:bg-amber-900/20">
+              Go to Settings &gt; Company
+            </Link>
+          }
+        >
+          <strong>GST registered but GSTIN missing — invoices are blocked.</strong> Configure your real GSTIN in Settings &gt; Company or set Registered for Tax to No.
+        </Banner>
+      )}
       {/* ============================================================== */}
       {/* 1. GREETING HEADER & DATE SELECTOR */}
       {/* ============================================================== */}
