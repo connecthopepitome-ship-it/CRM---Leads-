@@ -79,6 +79,7 @@ export default function InvoiceDetail() {
   const { id = '' } = useParams();
   const nav = useNavigate();
   const { perm, can } = useAuth();
+  const cfg = useAppConfig().data;
   const q = useQuery({ queryKey: ['invoice', id], queryFn: () => get<Invoice>(`/invoices/${id}`), enabled: Boolean(id && id !== 'undefined') });
   const upi = useQuery({
     queryKey: ['upi', id, q.data?.balanceDue],
@@ -145,7 +146,6 @@ export default function InvoiceDetail() {
   if (q.error) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
 
   const i = q.data;
-  const cfg = useAppConfig().data;
   const isTaxReg = cfg?.gstRegistered !== false;
   const cData = cust.data;
   const draft = i.status === 'draft';
