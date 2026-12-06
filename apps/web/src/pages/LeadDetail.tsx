@@ -148,7 +148,7 @@ export default function LeadDetail() {
           )}
         </div>
       )}
-      <div className="mb-4"><ActionBar rec={{ recordType: 'lead', recordId: l.id, name: l.name, company: l.company || null, phone: l.phone || null, email: l.email, address: l.city }} /></div>
+      <div className="mb-4"><ActionBar rec={{ recordType: 'lead', recordId: l.id, name: l.name, company: l.company || null, phone: l.phone || null, additionalPhones: l.additionalPhones, email: l.email, address: l.city }} /></div>
       <div className="mb-4 flex items-center gap-2 border-b border-[#DCE7D9] pb-2">
         <button
           type="button"

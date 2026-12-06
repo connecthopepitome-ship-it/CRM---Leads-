@@ -17,6 +17,7 @@ export interface RecordRef {
   name: string;
   company?: string | null;
   phone: string | null;
+  additionalPhones?: string[];
   email: string | null;
   address?: string | null;
 }
@@ -100,8 +101,9 @@ export function ActionBar({ rec }: { rec: RecordRef }) {
           <button
             type="button"
             onClick={() => setSheet('whatsapp')}
-            title="Send WhatsApp message"
-            className="group flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-1.5 px-0.5 sm:py-2 sm:px-2 rounded-xl transition-all duration-150 hover:bg-[#F5F9F2] active:scale-[0.96]"
+            disabled={!rec.phone}
+            title={rec.phone ? `WhatsApp ${rec.phone}` : 'No valid phone number available'}
+            className="group flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-1.5 px-0.5 sm:py-2 sm:px-2 rounded-xl transition-all duration-150 hover:bg-[#F5F9F2] active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
           >
             <div className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-[#EAF8EE] text-[#128C7E] border border-[#25D366]/30 shadow-2xs transition-transform duration-200 group-hover:scale-105 group-hover:bg-[#DCF4E3]">
               <MessageCircle size={16} strokeWidth={2.2} />
@@ -278,6 +280,8 @@ function WhatsAppComposer({ rec, onClose }: { rec: RecordRef; onClose(): void })
     const isDocTpl = (t?.data?.category || t?.category) === 'document' || t?.key === 'invoice' || t?.key === 'quote';
     return isDocument ? isDocTpl : !isDocTpl;
   });
+  const phoneChoices = [rec.phone, ...(rec.additionalPhones ?? [])].filter((p): p is string => Boolean(p));
+  const [targetPhone, setTargetPhone] = useState(phoneChoices[0] ?? '');
   const [templateId, setTemplateId] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -298,7 +302,7 @@ function WhatsAppComposer({ rec, onClose }: { rec: RecordRef; onClose(): void })
   const open = async () => {
     setBusy(true);
     try {
-      const r = await post<{ url: string }>('/messages/whatsapp', { recordType: rec.recordType, recordId: rec.recordId, text });
+      const r = await post<{ url: string }>('/messages/whatsapp', { recordType: rec.recordType, recordId: rec.recordId, phone: targetPhone || undefined, text });
       window.open(r.url, '_blank', 'noopener');
       toast('WhatsApp opened and activity logged', 'success');
       onClose();
@@ -309,7 +313,12 @@ function WhatsAppComposer({ rec, onClose }: { rec: RecordRef; onClose(): void })
     }
   };
   return (
-    <Dialog open sheet onClose={onClose} title="WhatsApp message" footer={<Button busy={busy} disabled={!text.trim()} onClick={() => void open()}>Open WhatsApp</Button>}>
+    <Dialog open sheet onClose={onClose} title="WhatsApp message" footer={<Button busy={busy} disabled={!text.trim() || !targetPhone} onClick={() => void open()}>Open WhatsApp</Button>}>
+      {phoneChoices.length > 1 && (
+        <div className="mb-3">
+          <SelectField label="Send to" value={targetPhone} onChange={(e) => setTargetPhone(e.target.value)} options={phoneChoices.map((p) => ({ value: p, label: p }))} />
+        </div>
+      )}
       <SelectField label="Template" placeholder="Choose a template (optional)" value={templateId} onChange={(e) => setTemplateId(e.target.value)} options={wa.map((t: any) => ({ value: t.id, label: t.label }))} />
       <div className="mt-3"><Field label="Message">{(id) => <Textarea id={id} rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type WhatsApp message..." />}</Field></div>
       <p className="mt-2 text-xs text-muted">Opens WhatsApp Web or App with the pre-filled message.</p>

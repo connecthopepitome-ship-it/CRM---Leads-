@@ -158,9 +158,9 @@ export function engagementRoutes(ctx: Ctx): Router {
     const body = WhatsAppBody.parse(req.body);
     const rec = await loadRecord(ctx, null, body.recordType, body.recordId);
     requireRecord(p, body.recordType, rec, 'create');
-    let phone = rec.phone as string | null;
-    if (body.recordType === 'customer') phone = ((await ctx.db.all('contacts', { where: [['customerId', '==', rec.id]] })).find((c) => c.isPrimary && c.phoneValid) ?? (await ctx.db.all('contacts', { where: [['customerId', '==', rec.id], ['phoneValid', '==', true]] }))[0])?.phone as string | null;
-    if (!phone || (body.recordType === 'lead' && !rec.phoneValid)) fail('PHONE_REQUIRED');
+    let phone = body.phone?.trim() || (rec.phone as string | null);
+    if (!body.phone && body.recordType === 'customer') phone = ((await ctx.db.all('contacts', { where: [['customerId', '==', rec.id]] })).find((c) => c.isPrimary && c.phoneValid) ?? (await ctx.db.all('contacts', { where: [['customerId', '==', rec.id], ['phoneValid', '==', true]] }))[0])?.phone as string | null;
+    if (!phone || (!body.phone && body.recordType === 'lead' && !rec.phoneValid)) fail('PHONE_REQUIRED');
     let text = body.text ?? '';
     if (!text && body.templateId) {
       const tpl = await ctx.db.get('masters', body.templateId);

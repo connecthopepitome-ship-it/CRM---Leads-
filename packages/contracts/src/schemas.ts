@@ -103,7 +103,7 @@ export const FollowUpBody = z.object({
   note: optStr(1000),
 });
 export const FollowUpPatchBody = z.object({ action: z.enum(['complete', 'reschedule', 'cancel']), dueAt: z.string().datetime().optional() });
-export const WhatsAppBody = z.object({ recordType: z.enum(['lead', 'customer']), recordId: id, templateId: id.optional(), text: optStr(4000), vars: z.record(z.string()).optional() });
+export const WhatsAppBody = z.object({ recordType: z.enum(['lead', 'customer']), recordId: id, phone: optStr(30), templateId: id.optional(), text: optStr(4000), vars: z.record(z.string()).optional() });
 export const EmailBody = z.object({
   recordType: z.enum(['lead', 'customer']),
   recordId: id,

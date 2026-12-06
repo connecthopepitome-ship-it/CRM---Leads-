@@ -7367,33 +7367,56 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
   if (path === '/messages/whatsapp' || path === '/messages/whatsapp/') {
     if (method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as any;
-      const { recordType, recordId, text = '' } = body;
+      const { recordType, recordId, text = '', phone: requestedPhone = '' } = body;
 
-      let phone = '';
+      let phone = String(requestedPhone || '').trim();
       let partyName = 'Customer';
       if (db && recordType && recordId) {
         try {
           if (recordType === 'lead') {
-            const { results } = await db.prepare('SELECT name, phone FROM leads WHERE id = ?').bind(recordId).all();
+            const { results } = await db.prepare('SELECT name, phone, data_json FROM leads WHERE id = ?').bind(recordId).all();
             if (results?.[0]) {
               partyName = results[0].name || partyName;
-              phone = results[0].phone || '';
+              if (!phone) {
+                phone = results[0].phone || '';
+                if (!phone && results[0].data_json) {
+                  try {
+                    const data = JSON.parse(results[0].data_json);
+                    phone = data.phone || data.additionalPhones?.[0] || '';
+                  } catch { }
+                }
+              }
             }
           } else if (recordType === 'customer') {
             const { results } = await db.prepare('SELECT display_name, phone, data_json FROM customers WHERE id = ?').bind(recordId).all();
             if (results?.[0]) {
               partyName = results[0].display_name || partyName;
-              phone = results[0].phone || '';
-              if (!phone && results[0].data_json) {
-                try {
-                  const data = JSON.parse(results[0].data_json);
-                  phone = data.contacts?.[0]?.phone || '';
-                } catch (e) { }
+              if (!phone) {
+                phone = results[0].phone || '';
+                if (!phone && results[0].data_json) {
+                  try {
+                    const data = JSON.parse(results[0].data_json);
+                    phone = data.contacts?.[0]?.phone || '';
+                  } catch (e) { }
+                }
               }
             }
           }
+        } catch (e) {
+          console.error('D1 whatsapp lookup error:', e);
+        }
+      }
 
-          // Insert timeline entry
+      let digits = phone.replace(/\D/g, '');
+      if (digits.length === 10) digits = '91' + digits;
+      else if (digits.length === 11 && digits.startsWith('0')) digits = '91' + digits.slice(1);
+
+      if (!digits) {
+        return jsonRes({ status: 422, code: 'PHONE_REQUIRED', error: 'No valid phone number available for WhatsApp' }, 422);
+      }
+
+      if (db && recordType && recordId) {
+        try {
           await db.prepare(`
             INSERT INTO timeline (id, record_type, record_id, type, summary, details, user_name, created_at)
             VALUES (?, ?, ?, 'whatsapp', ?, ?, 'Owner Admin', CURRENT_TIMESTAMP)
@@ -7403,13 +7426,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
         }
       }
 
-      let digits = phone.replace(/\D/g, '');
-      if (digits.length === 10) digits = '91' + digits;
-      else if (digits.length === 11 && digits.startsWith('0')) digits = '91' + digits.slice(1);
-
-      const waUrl = digits
-        ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
-        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      const waUrl = `https://api.whatsapp.com/send?phone=${digits}&text=${encodeURIComponent(text)}`;
 
       return jsonRes({ success: true, url: waUrl });
     }
