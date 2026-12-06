@@ -13,6 +13,7 @@ import { customersRoutes } from './modules/customers.js';
 import { documentsRoutes, moveLeadFilesTask, renderPdfTask } from './modules/documents.js';
 import { emailSendTask, engagementRoutes } from './modules/engagement.js';
 import { googleRoutes, runSync } from './modules/google.js';
+import { hopepitomeRoutes } from './modules/hopepitomeSync.js';
 import { identityRoutes } from './modules/identity.js';
 import { importsRoutes } from './modules/imports.js';
 import { insightsRoutes } from './modules/insights.js';
@@ -124,7 +125,7 @@ export async function createApp(deps: AppDeps) {
   api.use(edgeSignature(ctx));
   // CSRF header on state-changing calls, except public pages and server-to-server hooks
   api.use((req, res, next) => (req.path.startsWith('/public/') || req.path.startsWith('/hooks/') ? next() : csrf(req, res, next)));
-  for (const r of [platformRoutes, identityRoutes, auditRoutes, mastersRoutes, importsRoutes, leadsRoutes, engagementRoutes, googleRoutes, salesRoutes, paymentsRoutes, customersRoutes, documentsRoutes, notifyRoutes, insightsRoutes, privacyRoutes]) api.use(r(ctx));
+  for (const r of [platformRoutes, identityRoutes, auditRoutes, mastersRoutes, importsRoutes, leadsRoutes, engagementRoutes, googleRoutes, hopepitomeRoutes, salesRoutes, paymentsRoutes, customersRoutes, documentsRoutes, notifyRoutes, insightsRoutes, privacyRoutes]) api.use(r(ctx));
   api.use((_req, _res, next) => next(new AppError('NOT_FOUND')));
   app.use('/api/v1', api);
   app.use(problemHandler);

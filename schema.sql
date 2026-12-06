@@ -277,3 +277,60 @@ VALUES
   ('u_admin', 'admin', 'Owner Admin', 'admin', 'active', '2026-11-01T00:00:00Z'),
   ('u_sales_mgr', 'manager', 'Suresh Kumar', 'sales_manager', 'active', '2026-11-01T00:00:00Z');
 
+-- Hopepitome Google Sheets Lead Research Integration (002-hopepitome-leads-sync)
+ALTER TABLE leads ADD COLUMN external_lead_id TEXT;
+ALTER TABLE leads ADD COLUMN country TEXT;
+ALTER TABLE leads ADD COLUMN industry TEXT;
+ALTER TABLE leads ADD COLUMN services_required TEXT;
+ALTER TABLE leads ADD COLUMN qualification_evidence TEXT;
+ALTER TABLE leads ADD COLUMN website_url TEXT;
+ALTER TABLE leads ADD COLUMN website_domain TEXT;
+ALTER TABLE leads ADD COLUMN linkedin_url TEXT;
+ALTER TABLE leads ADD COLUMN instagram_url TEXT;
+ALTER TABLE leads ADD COLUMN google_rating REAL;
+ALTER TABLE leads ADD COLUMN google_review_count INTEGER;
+ALTER TABLE leads ADD COLUMN company_size TEXT;
+ALTER TABLE leads ADD COLUMN social_media_audit_notes TEXT;
+ALTER TABLE leads ADD COLUMN digital_marketing_opportunity TEXT;
+ALTER TABLE leads ADD COLUMN kerala_connection TEXT;
+ALTER TABLE leads ADD COLUMN service_fit_score REAL;
+ALTER TABLE leads ADD COLUMN social_gap_score REAL;
+ALTER TABLE leads ADD COLUMN sme_fit_score REAL;
+ALTER TABLE leads ADD COLUMN market_fit_score REAL;
+ALTER TABLE leads ADD COLUMN contactability_score REAL;
+ALTER TABLE leads ADD COLUMN qualification_score REAL;
+ALTER TABLE leads ADD COLUMN lead_priority TEXT;
+ALTER TABLE leads ADD COLUMN research_confidence TEXT;
+ALTER TABLE leads ADD COLUMN recommended_action TEXT;
+ALTER TABLE leads ADD COLUMN source_lead_status TEXT;
+ALTER TABLE leads ADD COLUMN research_sources TEXT;
+ALTER TABLE leads ADD COLUMN last_verified_date TEXT;
+ALTER TABLE leads ADD COLUMN lead_source TEXT;
+ALTER TABLE leads ADD COLUMN lead_source_channel TEXT;
+ALTER TABLE leads ADD COLUMN campaign TEXT;
+ALTER TABLE leads ADD COLUMN service_provider TEXT;
+ALTER TABLE leads ADD COLUMN business_segment TEXT;
+ALTER TABLE leads ADD COLUMN source_spreadsheet_id TEXT;
+ALTER TABLE leads ADD COLUMN source_worksheet TEXT;
+ALTER TABLE leads ADD COLUMN source_row_reference TEXT;
+ALTER TABLE leads ADD COLUMN source_last_updated TEXT;
+ALTER TABLE leads ADD COLUMN last_synced_at TEXT;
+ALTER TABLE leads ADD COLUMN sync_status TEXT;
+ALTER TABLE leads ADD COLUMN duplicate_review_status TEXT;
+ALTER TABLE leads ADD COLUMN possible_duplicate_of TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_external_lead_id ON leads(external_lead_id) WHERE external_lead_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS hopepitome_sync_logs (
+  id TEXT PRIMARY KEY,
+  sync_run_id TEXT NOT NULL,
+  external_lead_id TEXT,
+  lead_id TEXT,
+  company_name TEXT,
+  operation TEXT NOT NULL,
+  reason TEXT,
+  error_details TEXT,
+  retries INTEGER NOT NULL DEFAULT 0,
+  timestamp TEXT NOT NULL
+);
+

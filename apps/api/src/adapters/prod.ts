@@ -1,7 +1,8 @@
 /** Production adapters (no extra SDKs: Google REST + metadata server for credentials). */
+import { createSign } from 'node:crypto';
 import type { Ctx, PdfRenderer, PushSender, TaskQueue } from '../context.js';
 import type { Db } from '../db/types.js';
-import { GoogleAuthError, type GooglePort, type SheetData } from '../shared/google.js';
+import { GoogleAuthError, readPublicGoogleSheet, type GooglePort, type SheetData } from '../shared/google.js';
 
 const META = 'http://metadata.google.internal/computeMetadata/v1';
 async function metadataToken(): Promise<string> {
@@ -45,22 +46,77 @@ const colLetter = (i: number) => {
 
 export class GoogleRest implements GooglePort {
   private access: { token: string; exp: number } | null = null;
+  private saAccess: { token: string; exp: number } | null = null;
   private headerRows = new Map<string, number>();
-  constructor(private o: { clientId: string; clientSecret: string; redirectUri: string; secrets: SecretStore; db: Db; rootName: string }) {}
+  constructor(private o: { clientId: string; clientSecret: string; redirectUri: string; secrets: SecretStore; db: Db; rootName: string; serviceAccountCredentials?: string | null }) {}
 
-  private async token(): Promise<string> {
-    if (this.access && this.access.exp > Date.now() + 300_000) return this.access.token;
-    const rt = await this.o.secrets.get('google-refresh-token');
-    if (!rt) throw new GoogleAuthError('not connected');
-    const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ client_id: this.o.clientId, client_secret: this.o.clientSecret, refresh_token: rt, grant_type: 'refresh_token' }) });
+  private parseServiceAccount(): { client_email: string; private_key: string; token_uri?: string } | null {
+    const raw = this.o.serviceAccountCredentials?.trim();
+    if (!raw) return null;
+    try {
+      const jsonStr = raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+      const parsed = JSON.parse(jsonStr) as { client_email?: string; private_key?: string; token_uri?: string };
+      if (parsed.client_email && parsed.private_key) {
+        return { client_email: parsed.client_email, private_key: parsed.private_key, token_uri: parsed.token_uri };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private async serviceAccountToken(): Promise<string | null> {
+    const sa = this.parseServiceAccount();
+    if (!sa) return null;
+    if (this.saAccess && this.saAccess.exp > Date.now() + 300_000) return this.saAccess.token;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claim = Buffer.from(JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.readonly',
+      aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+      exp: nowSec + 3600,
+      iat: nowSec,
+    })).toString('base64url');
+    const unsigned = `${header}.${claim}`;
+    const signer = createSign('RSA-SHA256');
+    signer.update(unsigned);
+    const sig = signer.sign(sa.private_key).toString('base64url');
+    const r = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${sig}` }),
+    });
     const j = (await r.json()) as { access_token?: string; expires_in?: number; error?: string };
-    if (!r.ok || !j.access_token) throw new GoogleAuthError(j.error ?? 'refresh failed');
-    this.access = { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
+    if (!r.ok || !j.access_token) throw new GoogleAuthError(j.error ?? 'service account token failed');
+    this.saAccess = { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
     return j.access_token;
   }
-  private async call(url: string, init: RequestInit = {}): Promise<Response> {
+
+  private async token(preferServiceAccount = false): Promise<string> {
+    if (preferServiceAccount) {
+      const saTok = await this.serviceAccountToken();
+      if (saTok) return saTok;
+    }
+    if (this.access && this.access.exp > Date.now() + 300_000) return this.access.token;
+    try {
+      const rt = await this.o.secrets.get('google-refresh-token');
+      if (rt) {
+        const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ client_id: this.o.clientId, client_secret: this.o.clientSecret, refresh_token: rt, grant_type: 'refresh_token' }) });
+        const j = (await r.json()) as { access_token?: string; expires_in?: number; error?: string };
+        if (!r.ok || !j.access_token) throw new GoogleAuthError(j.error ?? 'refresh failed');
+        this.access = { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
+        return j.access_token;
+      }
+    } catch (e) {
+      if (e instanceof GoogleAuthError) throw e;
+    }
+    const saFallback = await this.serviceAccountToken();
+    if (saFallback) return saFallback;
+    throw new GoogleAuthError('not connected');
+  }
+  private async call(url: string, init: RequestInit = {}, preferServiceAccount = false): Promise<Response> {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${await this.token()}` } });
+      const r = await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${await this.token(preferServiceAccount)}` } });
       if (r.status === 401) throw new GoogleAuthError('unauthorised');
       if (r.status === 429 || r.status >= 500) {
         await new Promise((s) => setTimeout(s, 500 * 2 ** attempt));
@@ -95,11 +151,22 @@ export class GoogleRest implements GooglePort {
     await this.o.secrets.destroy('google-refresh-token');
     this.access = null;
   }
-  async readSheet(id: string, tab: string, headerRow: number): Promise<SheetData> {
+  async readSheet(id: string, tab: string, headerRow: number, range?: string): Promise<SheetData> {
     this.headerRows.set(`${id}/${tab}`, headerRow);
-    const r = await this.call(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(`${tab}!A${headerRow}:ZZ`)}`);
-    const values = ((await r.json()) as { values?: string[][] }).values ?? [];
-    return { headers: (values[0] ?? []).map((h) => String(h).trim()), rows: values.slice(1).map((row) => row.map(String)) };
+    const targetRange = range ? `${tab}!${range}` : `${tab}!A${headerRow}:ZZ`;
+    try {
+      const r = await this.call(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(targetRange)}`, {}, true);
+      const values = ((await r.json()) as { values?: string[][] }).values ?? [];
+      const headerIdx = Math.max(0, headerRow - 1);
+      const headers = (values[headerIdx] ?? []).map((h) => String(h).trim());
+      const rows = values.slice(headerIdx + 1).map((row) => row.map(String));
+      return { headers, rows };
+    } catch (e) {
+      if (e instanceof GoogleAuthError && e.message === 'not connected') {
+        return readPublicGoogleSheet(id, tab, headerRow, range);
+      }
+      throw e;
+    }
   }
   async canEdit(id: string) {
     const r = await this.call(`https://www.googleapis.com/drive/v3/files/${id}?fields=capabilities/canEdit`);

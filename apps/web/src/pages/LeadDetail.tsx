@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { del, get, post } from '../lib/api';
+import { del, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { cachePut, cacheGet } from '../lib/outbox';
 import { dateTime, formatSla, getStageLabel, label, money, relative } from '../lib/format';
@@ -11,6 +11,7 @@ import { useAction, useOptions, type Lead } from '../features/hooks';
 import { StageDialog } from '../features/StageDialog';
 import { Badge, Banner, Button, Card, Dialog, EmptyState, ErrorState, KeyValue, LinkButton, PageHeader, Select, Skeleton, toast } from '../ui';
 import { errorToast } from '../ui/toast';
+import { ExternalLink, Sparkles } from 'lucide-react';
 
 export default function LeadDetail() {
   const { id = '' } = useParams();
@@ -60,6 +61,7 @@ export default function LeadDetail() {
   const [convert, setConvert] = useState(params.get('convert') === '1');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'intelligence'>('overview');
   useEffect(() => setConvert(params.get('convert') === '1'), [params]);
   const reopen = useAction(() => post(`/leads/${id}/reopen`), [['lead', id], ['timeline', id]], () => toast('Lead reopened'));
   const fuQ = useQuery({ queryKey: ['follow-ups', 'lead', id], queryFn: () => get<{ items: any[] }>(`/follow-ups?recordType=lead&recordId=${id}&status=pending`), enabled: Boolean(id) });
@@ -127,7 +129,45 @@ export default function LeadDetail() {
         );
       })()}
       {l.customerId && <div className="mb-3"><Banner tone="success" action={<LinkButton to={`/customers/${l.customerId}`} variant="ghost">Open customer</LinkButton>}>{l.stage === 'won' ? 'Converted to a customer.' : 'This person is an existing customer.'}</Banner></div>}
+      {(l.externalLeadId || l.leadSource === 'Hopepitome Market Intelligence') && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CFE5CB] bg-[#F5F9F2] px-3.5 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#233D2D] px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white uppercase">
+              <Sparkles size={11} /> HOPEPITOME MARKET RESEARCH
+            </span>
+            {l.externalLeadId && <Badge tone="neutral">ID: {l.externalLeadId}</Badge>}
+            {l.leadPriority && (
+              <Badge tone={l.leadPriority === 'A' ? 'success' : l.leadPriority === 'B' ? 'warning' : 'neutral'}>
+                Priority {l.leadPriority} — {l.priorityLabel || (l.leadPriority === 'A' ? 'High-priority prospect' : l.leadPriority === 'B' ? 'Verify and contact' : 'Lower priority / nurture')}
+              </Badge>
+            )}
+            {l.qualificationScore != null && <Badge tone="info">Score: {l.qualificationScore}/100</Badge>}
+          </div>
+          {l.duplicateReviewStatus === 'pending_review' && (
+            <Badge tone="warning">Potential duplicate flagged ({l.possibleDuplicateOf})</Badge>
+          )}
+        </div>
+      )}
       <div className="mb-4"><ActionBar rec={{ recordType: 'lead', recordId: l.id, name: l.name, company: l.company || null, phone: l.phone || null, email: l.email, address: l.city }} /></div>
+      <div className="mb-4 flex items-center gap-2 border-b border-[#DCE7D9] pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${activeTab === 'overview' ? 'bg-[#233D2D] text-white' : 'text-[#778477] hover:bg-[#F5F9F2] hover:text-[#202820]'}`}
+        >
+          Overview &amp; Timeline
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('intelligence')}
+          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${activeTab === 'intelligence' ? 'bg-[#233D2D] text-white' : 'text-[#778477] hover:bg-[#F5F9F2] hover:text-[#202820]'}`}
+        >
+          Market Intelligence
+        </button>
+      </div>
+      {activeTab === 'intelligence' ? (
+        <MarketIntelligenceTab lead={l} />
+      ) : (
       <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
         <Timeline recordType="lead" recordId={l.id} />
         <div className="flex flex-col gap-4">
@@ -186,6 +226,7 @@ export default function LeadDetail() {
           <Link to={`/settings/audit?recordType=lead&recordId=${l.id}`} className="text-sm text-primary hover:underline">View change history</Link>
         </div>
       </div>
+      )}
       {stageTo && <StageDialog lead={l} to={stageTo} onClose={() => setStageTo(null)} />}
       {convert && <ConvertDialog lead={l} onClose={() => { setConvert(false); nav(`/leads/${l.id}`, { replace: true }); }} />}
       {confirmDelete && (
@@ -222,6 +263,104 @@ export default function LeadDetail() {
         </Dialog>
       )}
     </>
+  );
+}
+
+function MarketIntelligenceTab({ lead: l }: { lead: Lead }) {
+  const mapsUrl = l.company
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([l.company, l.city, l.country].filter(Boolean).join(' '))}`
+    : null;
+  const sourceUrls = (l.researchSources ?? '')
+    .split(/[\s,;]+/)
+    .map((u) => u.trim())
+    .filter((u) => /^https?:\/\//i.test(u));
+
+  const extLink = (href: string | null | undefined, labelText: string, key?: string) =>
+    href ? (
+      <a
+        key={key}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3 py-1.5 text-xs font-semibold text-[#233D2D] hover:bg-[#E3EFDF] transition-colors"
+      >
+        <span>{labelText}</span>
+        <ExternalLink size={12} />
+      </a>
+    ) : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        {[
+          { label: 'Total Score', val: l.qualificationScore != null ? `${l.qualificationScore} / 100` : '—' },
+          { label: 'Service Fit', val: l.serviceFitScore != null ? `${l.serviceFitScore} / 30` : '—' },
+          { label: 'Social Gap', val: l.socialGapScore != null ? `${l.socialGapScore} / 25` : '—' },
+          { label: 'SME Fit', val: l.smeFitScore != null ? `${l.smeFitScore} / 15` : '—' },
+          { label: 'Market Fit', val: l.marketFitScore != null ? `${l.marketFitScore} / 15` : '—' },
+          { label: 'Contactability', val: l.contactabilityScore != null ? `${l.contactabilityScore} / 15` : '—' },
+        ].map((s) => (
+          <div key={s.label} className="rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
+            <p className="text-[11px] font-medium text-[#778477]">{s.label}</p>
+            <p className="text-base font-bold text-[#202820] mt-0.5">{s.val}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {extLink(l.websiteUrl, 'Website')}
+        {extLink(l.linkedinUrl, 'LinkedIn')}
+        {extLink(l.instagramUrl, 'Instagram / Social')}
+        {extLink(mapsUrl, 'Google Business / Maps')}
+        {sourceUrls.map((url, idx) => extLink(url, `Research Source ${idx + 1}`, `src-${idx}`))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Qualification &amp; Research Evidence">
+          <KeyValue
+            columns={1}
+            items={[
+              ['Industry / Sector', l.industry || null],
+              ['Services Required', l.servicesRequired || null],
+              ['Digital Marketing Opportunity', l.digitalMarketingOpportunity || null],
+              ['Recommended Next Action', l.recommendedAction || null],
+              ['Research Confidence', l.researchConfidence || null],
+              ['Source Lead Status', l.sourceLeadStatus || null],
+              ['Last Verified Date', l.lastVerifiedDate || null],
+              ['Last Synced At', l.lastSyncedAt ? dateTime(l.lastSyncedAt) : null],
+            ]}
+          />
+          {l.qualificationEvidence && (
+            <div className="mt-3 rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
+              <p className="text-[11px] font-semibold text-[#778477] uppercase mb-1">Company Qualification Evidence</p>
+              <p className="text-xs text-[#202820] whitespace-pre-wrap">{l.qualificationEvidence}</p>
+            </div>
+          )}
+        </Card>
+
+        <Card title="Social &amp; Market Signals">
+          <KeyValue
+            columns={1}
+            items={[
+              ['Google Business Rating', l.googleRating != null ? `${l.googleRating} ★` : null],
+              ['Google Review Count', l.googleReviewCount != null ? String(l.googleReviewCount) : null],
+              ['Company Size Signal', l.companySize || null],
+              ['Kerala Business Connection', l.keralaConnection || null],
+              ['Lead Source', l.leadSource || null],
+              ['Campaign', l.campaign || null],
+              ['Business Segment', l.businessSegment || null],
+              ['Source URLs', l.researchSources || null],
+            ]}
+          />
+          {l.socialMediaAuditNotes && (
+            <div className="mt-3 rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
+              <p className="text-[11px] font-semibold text-[#778477] uppercase mb-1">Social Media Audit Notes</p>
+              <p className="text-xs text-[#202820] whitespace-pre-wrap">{l.socialMediaAuditNotes}</p>
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
   );
 }
 

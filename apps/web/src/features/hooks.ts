@@ -95,6 +95,43 @@ export interface Lead {
   notes: string | null;
   createdAt: string;
   version: number;
+  // Hopepitome Market Intelligence & Google Sheets Sync fields
+  externalLeadId?: string | null;
+  industry?: string | null;
+  servicesRequired?: string | null;
+  qualificationEvidence?: string | null;
+  websiteUrl?: string | null;
+  websiteDomain?: string | null;
+  linkedinUrl?: string | null;
+  instagramUrl?: string | null;
+  googleRating?: number | null;
+  googleReviewCount?: number | null;
+  companySize?: string | null;
+  socialMediaAuditNotes?: string | null;
+  digitalMarketingOpportunity?: string | null;
+  keralaConnection?: string | null;
+  serviceFitScore?: number | null;
+  socialGapScore?: number | null;
+  smeFitScore?: number | null;
+  marketFitScore?: number | null;
+  contactabilityScore?: number | null;
+  qualificationScore?: number | null;
+  leadPriority?: string | null;
+  priorityLabel?: string | null;
+  researchConfidence?: string | null;
+  recommendedAction?: string | null;
+  sourceLeadStatus?: string | null;
+  researchSources?: string | null;
+  lastVerifiedDate?: string | null;
+  leadSource?: string | null;
+  leadSourceChannel?: string | null;
+  campaign?: string | null;
+  serviceProvider?: string | null;
+  businessSegment?: string | null;
+  lastSyncedAt?: string | null;
+  syncStatus?: string | null;
+  duplicateReviewStatus?: string | null;
+  possibleDuplicateOf?: string | null;
 }
 
 export interface Activity {

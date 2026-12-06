@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { BulkBody, ConvertBody, FormSubmitBody, LeadCreateBody, LeadUpdateBody, MergeBody, StageBody } from '@ss/contracts';
 import {
-  addBusinessMinutes, checkStageChange, CLOSED_STAGES, decideIntake, fillEmpty, normaliseContact, pickOwner, queryToken, searchTokens,
+  addBusinessMinutes, checkStageChange, CLOSED_STAGES, decideIntake, fillEmpty, isTruthySignal, normaliseContact, pickOwner, queryToken, searchTokens,
   type AssignmentRule, type KeyTarget,
 } from '@ss/domain';
 import type { Ctx, Principal } from '../context.js';
@@ -228,7 +228,26 @@ export function leadsRoutes(ctx: Ctx): Router {
     if (tok) where.push(['searchTokens', 'array-contains', tok]);
     else if (str(req.query.tag)) where.push(['tags', 'array-contains', str(req.query.tag)]);
     if (req.query.due === 'today') where.push(['nextFollowUpAt', '<=', new Date(ctx.clock.now().getTime() + 86_400_000).toISOString()]);
+    const priority = str(req.query.priority);
+    const country = str(req.query.country);
+    const industry = str(req.query.industry);
+    const segment = str(req.query.segment);
     const sort = str(req.query.sort) ?? 'createdAt';
+    const hasIntelFilter = Boolean(priority || country || industry || segment || sort === 'qualificationScore');
+
+    if (hasIntelFilter) {
+      const all = await ctx.db.all('leads', { where, orderBy: [['createdAt', 'desc']] });
+      const filtered = all.filter((l) => matchesLeadIntelFilters(l, { priority, country, industry, segment }));
+      if (sort === 'qualificationScore') {
+        filtered.sort((a, b) => Number(b.qualificationScore ?? -1) - Number(a.qualificationScore ?? -1));
+      } else if (sort === 'name') {
+        filtered.sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
+      }
+      const { limit } = paging(req);
+      const items = filtered.slice(0, limit).map(publicLead);
+      return void res.json({ items, nextCursor: null });
+    }
+
     const page = await ctx.db.query('leads', { where, orderBy: [[sort === 'name' ? 'name' : sort === 'nextFollowUpAt' ? 'nextFollowUpAt' : 'createdAt', sort === 'name' || sort === 'nextFollowUpAt' ? 'asc' : 'desc']], ...paging(req) });
     res.json({ items: page.items.map(publicLead), nextCursor: page.nextCursor });
   });
@@ -536,4 +555,47 @@ export async function convertLead(ctx: Ctx, t: Tx, leadId: string, body: { mode:
   addActivity(ctx, t, { recordType: 'lead', recordId: leadId, ownerId: String(l!.ownerId), customerId, type: 'stage', note: `Converted to customer`, meta: { customerId }, ...actor(p) });
   audit(ctx, t, ri, { action: 'lead.convert', recordType: 'lead', recordId: leadId, before: { stage: l!.stage }, after: { stage: 'won', customerId } });
   return { customerId };
+}
+
+function matchesLeadIntelFilters(
+  l: Doc,
+  f: { priority?: string | null; country?: string | null; industry?: string | null; segment?: string | null },
+): boolean {
+  const priority = String(l.leadPriority ?? '').toUpperCase();
+  const country = String(l.country ?? '').toLowerCase();
+  const industry = String(l.industry ?? '').toLowerCase();
+  const services = String(l.servicesRequired ?? '').toLowerCase();
+  const gap = String(l.digitalMarketingOpportunity ?? '').toLowerCase();
+  const auditNotes = String(l.socialMediaAuditNotes ?? '').toLowerCase();
+  const sourceStatus = String(l.sourceLeadStatus ?? '').toLowerCase();
+  const confidence = String(l.researchConfidence ?? '').toLowerCase();
+
+  if (f.priority && priority !== f.priority.toUpperCase()) return false;
+  if (f.country && !country.includes(f.country.toLowerCase())) return false;
+  if (f.industry && !industry.includes(f.industry.toLowerCase()) && !services.includes(f.industry.toLowerCase())) return false;
+
+  switch (f.segment) {
+    case 'high_priority_qatar':
+      return priority === 'A' && country.includes('qatar');
+    case 'high_priority_uae':
+      return priority === 'A' && (country.includes('uae') || country.includes('united arab emirates'));
+    case 'travel_tourism':
+      return industry.includes('travel') || industry.includes('tourism') || services.includes('travel');
+    case 'visa_services':
+      return industry.includes('visa') || services.includes('visa');
+    case 'company_formation':
+      return industry.includes('company formation') || industry.includes('business setup') || industry.includes('pro ') || services.includes('company formation');
+    case 'weak_social':
+      return gap.includes('weak') || gap.includes('no social') || gap.includes('absent') || gap.includes('gap') || Number(l.socialGapScore ?? 0) >= 15;
+    case 'low_engagement':
+      return gap.includes('low engagement') || auditNotes.includes('low engagement') || auditNotes.includes('inactive') || Number(l.socialGapScore ?? 0) >= 12;
+    case 'kerala_connected':
+      return isTruthySignal(l.keralaConnection as string | null);
+    case 'high_service_fit':
+      return Number(l.serviceFitScore ?? 0) >= 20;
+    case 'awaiting_social_verification':
+      return sourceStatus.includes('verify') || confidence.includes('low') || confidence.includes('medium') || priority === 'B';
+    default:
+      return true;
+  }
 }

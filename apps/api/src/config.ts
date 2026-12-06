@@ -18,6 +18,13 @@ export interface AppConfig {
   auditMaxRangeDays: number;
   fileMaxMb: number;
   junkRetentionMonths: number;
+  googleSheetsSpreadsheetId: string;
+  googleSheetsWorksheetName: string;
+  googleSheetsRange: string;
+  googleSheetsSyncEnabled: boolean;
+  googleSheetsSyncIntervalMinutes: number;
+  googleServiceAccountCredentials: string | null;
+  leadSyncSecret: string | null;
 }
 
 /** Secrets every production function except `pdf` must have (Secret Manager → functions `secrets:`). */
@@ -52,5 +59,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     auditMaxRangeDays: num(env.AUDIT_MAX_RANGE_DAYS, 366),
     fileMaxMb: num(env.FILE_MAX_MB, 25),
     junkRetentionMonths: num(env.JUNK_RETENTION_MONTHS, 3),
+    googleSheetsSpreadsheetId: env.GOOGLE_SHEETS_SPREADSHEET_ID ?? '1ZFIdhTkrjjzBjabnxoeG1eSUA_4RDMSrFIbIcKGYyRk',
+    googleSheetsWorksheetName: env.GOOGLE_SHEETS_WORKSHEET_NAME ?? 'Leads',
+    googleSheetsRange: env.GOOGLE_SHEETS_RANGE ?? 'A:AD',
+    googleSheetsSyncEnabled: (env.GOOGLE_SHEETS_SYNC_ENABLED ?? 'true') !== 'false',
+    googleSheetsSyncIntervalMinutes: num(env.GOOGLE_SHEETS_SYNC_INTERVAL_MINUTES, 15),
+    googleServiceAccountCredentials: env.GOOGLE_SERVICE_ACCOUNT_CREDENTIALS ?? null,
+    leadSyncSecret: env.LEAD_SYNC_SECRET ?? null,
   };
 }

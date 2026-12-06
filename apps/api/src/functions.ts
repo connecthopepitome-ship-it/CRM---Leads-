@@ -23,7 +23,7 @@ function app() {
     const cfg = loadConfig();
     const db = new FirestoreDb(getFirestore());
     const project = process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT ?? '';
-    const google = new GoogleRest({ clientId: cfg.googleClientId ?? '', clientSecret: cfg.googleClientSecret ?? '', redirectUri: cfg.googleRedirectUri ?? '', secrets: new SecretStore(project), db, rootName: `SaleSphere – ${process.env.CLIENT_NAME ?? 'Client'}` });
+    const google = new GoogleRest({ clientId: cfg.googleClientId ?? '', clientSecret: cfg.googleClientSecret ?? '', redirectUri: cfg.googleRedirectUri ?? '', secrets: new SecretStore(project), db, rootName: `SaleSphere – ${process.env.CLIENT_NAME ?? 'Client'}`, serviceAccountCredentials: cfg.googleServiceAccountCredentials });
     built = createApp({ db, cfg, google, pdf: cfg.pdfFunctionUrl ? new HttpPdf(cfg.pdfFunctionUrl) : undefined, push: new FcmPush(), tasks: new CloudTasks() });
   }
   return built;

@@ -199,7 +199,7 @@ export default function Leads() {
   };
 
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
-  const activeFilterCount = [params.get('stage'), params.get('sourceId'), params.get('sla')].filter(Boolean).length;
+  const activeFilterCount = [params.get('stage'), params.get('sourceId'), params.get('sla'), params.get('segment'), params.get('priority')].filter(Boolean).length;
 
   return (
     <div className="space-y-4 sm:space-y-5 pb-8">
@@ -406,6 +406,37 @@ export default function Leads() {
                   {t.label}
                 </option>
               ))}
+            </select>
+
+            {/* Priority Filter */}
+            <select
+              value={params.get('priority') ?? ''}
+              onChange={(e) => set('priority', e.target.value)}
+              className="rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3.5 py-1.5 text-xs font-medium text-[#202820] hover:border-[#CFE5CB] focus:outline-none focus:ring-2 focus:ring-[#3D7952]/20 cursor-pointer"
+            >
+              <option value="">All Priorities</option>
+              <option value="A">Priority A — High-priority</option>
+              <option value="B">Priority B — Verify &amp; contact</option>
+              <option value="C">Priority C — Nurture</option>
+            </select>
+
+            {/* Market Intelligence Segment Filter */}
+            <select
+              value={params.get('segment') ?? ''}
+              onChange={(e) => set('segment', e.target.value)}
+              className="rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3.5 py-1.5 text-xs font-medium text-[#202820] hover:border-[#CFE5CB] focus:outline-none focus:ring-2 focus:ring-[#3D7952]/20 cursor-pointer"
+            >
+              <option value="">All Intelligence Segments</option>
+              <option value="high_priority_qatar">High-priority Qatar leads</option>
+              <option value="high_priority_uae">High-priority UAE leads</option>
+              <option value="travel_tourism">Travel &amp; tourism companies</option>
+              <option value="visa_services">Visa service companies</option>
+              <option value="company_formation">Company formation businesses</option>
+              <option value="weak_social">Weak social media presence</option>
+              <option value="low_engagement">Low engagement</option>
+              <option value="kerala_connected">Kerala-connected companies</option>
+              <option value="high_service_fit">High service-fit scores</option>
+              <option value="awaiting_social_verification">Awaiting social verification</option>
             </select>
 
             {/* SLA Filter */}

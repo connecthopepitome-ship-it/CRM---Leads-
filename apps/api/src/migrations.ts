@@ -5,6 +5,7 @@
  *   install on its previous version while other client environments proceed independently (AC2).
  * - Migrations must be expand-only (add fields / backfill) so old code keeps working until the deploy finishes.
  */
+import { DEFAULT_HOPEPITOME_MAPPING, HOPEPITOME_DEFAULTS } from '@ss/domain';
 import type { Db } from './db/types.js';
 
 export interface Migration {
@@ -16,6 +17,44 @@ export interface Migration {
 /** Append new migrations at the end; never edit or reorder released ones. */
 export const MIGRATIONS: Migration[] = [
   { id: '001-initial', description: 'Initial schema (created by seedInstall)', up: async () => {} },
+  {
+    id: '002-hopepitome-leads-sync',
+    description: 'Initialize Hopepitome Google Sheets lead research sync config and backfill externalLeadKeys',
+    up: async (db) => {
+      const existingCfg = await db.get('integrations', 'hopepitome_sheets');
+      if (!existingCfg) {
+        const now = new Date().toISOString();
+        await db.tx(async (t) => {
+          t.set('integrations', 'hopepitome_sheets', {
+            spreadsheetId: process.env.GOOGLE_SHEETS_SPREADSHEET_ID || HOPEPITOME_DEFAULTS.spreadsheetId,
+            worksheetName: process.env.GOOGLE_SHEETS_WORKSHEET_NAME || HOPEPITOME_DEFAULTS.worksheetName,
+            range: process.env.GOOGLE_SHEETS_RANGE || HOPEPITOME_DEFAULTS.range,
+            syncEnabled: (process.env.GOOGLE_SHEETS_SYNC_ENABLED ?? 'true') !== 'false',
+            syncIntervalMinutes: Number(process.env.GOOGLE_SHEETS_SYNC_INTERVAL_MINUTES || 15),
+            mapping: DEFAULT_HOPEPITOME_MAPPING,
+            authMode: 'auto',
+            status: 'idle',
+            lastSyncAt: null,
+            lastSuccessAt: null,
+            nextSyncAt: now,
+            lastError: null,
+            consecutiveFailures: 0,
+            updatedAt: now,
+          });
+        });
+      }
+      const leads = await db.all('leads');
+      for (const l of leads) {
+        if (l.externalLeadId) {
+          const key = String(l.externalLeadId).trim();
+          const cur = await db.get('externalLeadKeys', key);
+          if (!cur) {
+            await db.tx(async (t) => t.set('externalLeadKeys', key, { leadId: l.id, updatedAt: new Date().toISOString() }));
+          }
+        }
+      }
+    },
+  },
 ];
 
 const STALE_MS = 10 * 60_000;

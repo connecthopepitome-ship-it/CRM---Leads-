@@ -233,3 +233,15 @@ export const AuditSearchBody = z.object({
   limit: z.number().int().min(1).max(100).default(50),
   cursor: optStr(200),
 });
+
+// ---- hopepitome google sheets lead research sync ----
+export const HopepitomeSyncConfigBody = z.object({
+  spreadsheetId: z.string().trim().min(10).max(200),
+  worksheetName: z.string().trim().min(1).max(100).default('Leads'),
+  range: z.string().trim().min(1).max(40).default('A:AD'),
+  syncEnabled: z.boolean().default(true),
+  syncIntervalMinutes: z.number().int().min(1).max(1440).default(15),
+  mapping: z.record(z.string()).optional(),
+  authMode: z.enum(['service_account', 'oauth', 'auto']).default('auto'),
+});
+export const HopepitomeSyncConfigPatchBody = HopepitomeSyncConfigBody.partial();

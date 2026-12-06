@@ -1,4 +1,4 @@
-import { parsePhoneNumberFromString } from 'libphonenumber-js/min';
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js/min';
 
 export interface NormalisedPhone {
   e164: string | null;
@@ -6,12 +6,12 @@ export interface NormalisedPhone {
   valid: boolean;
 }
 
-/** E.164 with default country India; invalid numbers are kept raw and flagged (RULE-019, FR-028). */
-export function normalisePhone(raw: string | null | undefined): NormalisedPhone | null {
+/** E.164 with default country India (or caller-provided country); invalid numbers are kept raw and flagged (RULE-019, FR-028). */
+export function normalisePhone(raw: string | null | undefined, defaultCountry: CountryCode = 'IN'): NormalisedPhone | null {
   if (raw == null) return null;
   const trimmed = String(raw).trim();
   if (!trimmed) return null;
-  const p = parsePhoneNumberFromString(trimmed, 'IN');
+  const p = parsePhoneNumberFromString(trimmed, defaultCountry);
   if (p && p.isValid()) return { e164: p.number, raw: trimmed, valid: true };
   return { e164: null, raw: trimmed, valid: false };
 }

@@ -10,6 +10,9 @@ import { seedInstall } from './seed.js';
 import { FakeGoogle } from './shared/google.js';
 
 async function initDb(): Promise<{ db: Db; mode: 'firestore' | 'emulator' | 'memory'; projectId?: string }> {
+  if (process.env.USE_MEMORY_DB === 'true') {
+    return { db: new MemoryDb(), mode: 'memory' };
+  }
   // 1. Check Firestore Emulator
   if (process.env.FIRESTORE_EMULATOR_HOST) {
     const { initializeApp, getApps } = await import('firebase-admin/app');
@@ -73,6 +76,7 @@ if (mode === 'firestore') {
 }
 
 const google = new FakeGoogle();
+google.allowPublicFetch = true;
 google.sheets.set('demo-sheet/Leads', { headers: ['Timestamp', 'Full Name', 'Phone', 'Email', 'City'], rows: [], editable: true });
 
 const { app, ctx } = await createApp({ db, cfg, google, logLevel: 'info' });

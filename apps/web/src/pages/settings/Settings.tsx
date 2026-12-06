@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/auth';
 import { AuditLog } from './AuditLog';
 import { Company } from './Company';
 import { Google } from './Google';
+import { HopepitomeSync } from './HopepitomeSync';
 import { ImportData } from './ImportData';
 import { ImportLeads } from './ImportLeads';
 import { Masters } from './Masters';
@@ -40,6 +41,7 @@ const SETTINGS_SECTIONS: SettingNav[] = [
   { to: 'users', label: 'Users & Teams', desc: 'Manage users and access', icon: Users2 },
   { to: 'preferences', label: 'Mode, SLA & Modules', desc: 'Configure modules and SLA', icon: Sliders },
   { to: 'google', label: 'Google & Sheets', desc: 'Integrations and sync', icon: FileSpreadsheet },
+  { to: 'hopepitome', label: 'Hopepitome Lead Research', desc: 'Auto-sync researched prospects', icon: FileSpreadsheet },
   { to: 'import', label: 'Import Leads', desc: 'Bulk lead ingestion from CSV', icon: UploadCloud },
   { to: 'import-data', label: 'Import Products & Customers', desc: 'Import items and contacts', icon: UploadCloud },
   { to: 'numbering', label: 'Numbering Series', desc: 'Custom series prefix and padding', icon: Hash },
@@ -120,6 +122,7 @@ export default function Settings() {
             <Route path="numbering" element={<NumberSeries />} />
             <Route path="users" element={<Users />} />
             <Route path="google" element={<Google />} />
+            <Route path="hopepitome" element={<HopepitomeSync />} />
             <Route path="import" element={<ImportLeads />} />
             <Route path="import-data" element={<ImportData />} />
             <Route path="audit" element={<AuditLog />} />
