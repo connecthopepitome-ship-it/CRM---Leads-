@@ -50,13 +50,13 @@ export const onRequest = async ({ request, env }: Ctx): Promise<Response> => {
     if (!env.API_ORIGIN) missing.push('API_ORIGIN');
     if (!env.EDGE_HMAC_SECRET) missing.push('EDGE_HMAC_SECRET');
     console.warn(`EDGE_NOT_CONFIGURED: Missing required environment variable(s): ${missing.join(', ')}. Serving via Edge API handler fallback.`);
-    return handleEdgeApi(request, env.DB);
+    return handleEdgeApi(request, env.DB, env);
   }
 
   // If designated edge origin or local edge mode, handle directly
   if (env.API_ORIGIN.includes('salesphere.live') || env.API_ORIGIN.includes('internal') || env.API_ORIGIN === 'edge') {
     try {
-      return await handleEdgeApi(request, env.DB);
+      return await handleEdgeApi(request, env.DB, env);
     } catch (err: any) {
       const requestId = crypto.randomUUID ? crypto.randomUUID() : `req_${Date.now()}`;
       console.error(`[${requestId}] handleEdgeApi uncaught error:`, err);
@@ -88,7 +88,7 @@ export const onRequest = async ({ request, env }: Ctx): Promise<Response> => {
   } catch (err: any) {
     console.warn(`Upstream fetch to ${env.API_ORIGIN} failed (${err?.message || err}), falling back to edge API handler`);
     try {
-      return await handleEdgeApi(request, env.DB);
+      return await handleEdgeApi(request, env.DB, env);
     } catch (e: any) {
       const requestId = crypto.randomUUID ? crypto.randomUUID() : `req_${Date.now()}`;
       console.error(`[${requestId}] handleEdgeApi fallback uncaught error:`, e);

@@ -63,7 +63,12 @@ export function SignIn() {
       await fn();
       nav(next, { replace: true });
     } catch (err) {
-      setError((err as { title?: string; message?: string }).title || (err as { message?: string }).message || 'Invalid credentials or service offline.');
+      const status = (err as { status?: number }).status;
+      if (status === 401) {
+        setError('Incorrect username or password.');
+      } else {
+        setError((err as { title?: string; message?: string }).title || (err as { message?: string }).message || 'Incorrect username or password.');
+      }
     } finally {
       setBusy(false);
     }

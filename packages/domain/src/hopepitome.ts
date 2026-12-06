@@ -74,6 +74,9 @@ export const SPREADSHEET_OWNED_FIELDS: readonly string[] = [
   'socialMediaAuditNotes',
   'digitalMarketingOpportunity',
   'keralaConnection',
+  'keralaConnected',
+  'additionalPhones',
+  'additionalEmails',
   'serviceFitScore',
   'socialGapScore',
   'smeFitScore',
@@ -164,17 +167,24 @@ export function parseOptionalNumber(val: string | null | undefined): number | nu
 }
 
 export function isTruthySignal(val: string | null | undefined): boolean {
-  const s = String(val ?? '').trim().toLowerCase();
+  const s = String(val ?? '').trim();
   if (!s) return false;
-  if (['no', 'none', 'n/a', 'na', 'false', '0', '-', 'nil', 'unknown'].includes(s)) return false;
-  if (s.startsWith('no ') || s.includes('no verified') || s.includes('not verified') || s.includes('unverified')) return false;
-  return true;
+  if (/^\s*no\b/i.test(s)) return false;
+  return /verified/i.test(s);
 }
 
 const SHEET_ERROR_PATTERN = /^#(ERROR!|N\/A|VALUE!|REF!|NAME\?|DIV\/0!|NUM!|NULL!|SPILL!|CALC!)$/i;
 function isSheetPlaceholderOrError(val: string): boolean {
-  const lower = val.trim().toLowerCase();
-  return !lower || ['n/a', 'na', 'none', '-', 'nil'].includes(lower) || SHEET_ERROR_PATTERN.test(val.trim());
+  const trimmed = val.trim();
+  const lower = trimmed.toLowerCase();
+  return !lower || ['n/a', 'na', 'none', '-', 'nil'].includes(lower) || SHEET_ERROR_PATTERN.test(trimmed);
+}
+
+function stripContactLabel(part: string): string {
+  return part
+    .replace(/^(?:kerala|whatsapp|wa|mobile|mob|office|tel|phone|landline|qatar|uae|dubai|doha|india|alt|secondary|primary)\s*[:\-–]\s*/i, '')
+    .replace(/\((?:whatsapp|wa|kerala|office|mob|mobile)\)/gi, '')
+    .trim();
 }
 
 export interface NormalizedHopepitomeLead {
@@ -190,9 +200,11 @@ export interface NormalizedHopepitomeLead {
   phone: string | null;
   phoneRaw: string | null;
   phoneValid: boolean;
+  additionalPhones: string[];
   email: string | null;
   emailRaw: string | null;
   emailValid: boolean;
+  additionalEmails: string[];
   websiteUrl: string | null;
   websiteDomain: string | null;
   linkedinUrl: string | null;
@@ -203,6 +215,7 @@ export interface NormalizedHopepitomeLead {
   socialMediaAuditNotes: string | null;
   digitalMarketingOpportunity: string | null;
   keralaConnection: string | null;
+  keralaConnected: boolean;
   serviceFitScore: number | null;
   socialGapScore: number | null;
   smeFitScore: number | null;
@@ -256,16 +269,26 @@ export function normalizeHopepitomeRow(
   let phone: string | null = null;
   let phoneRaw: string | null = null;
   let phoneValid = false;
+  const additionalPhones: string[] = [];
   if (SHEET_ERROR_PATTERN.test(phoneRawInput)) {
-    warnings.push('SHEET_FORMULA_ERROR_PHONE');
+    warnings.push('INVALID_PHONE');
   } else if (!isSheetPlaceholderOrError(phoneRawInput)) {
-    const candidates = phoneRawInput.split(/[,;/|\n]+/).map((s) => s.trim()).filter(Boolean);
+    const candidates = phoneRawInput.split(/[;\n|]+/).map(stripContactLabel).filter(Boolean);
+    const seenPhones = new Set<string>();
     for (const cand of candidates) {
-      const p = normalisePhone(cand, hint);
-      if (p?.valid && p.e164) {
-        phone = p.e164;
-        phoneValid = true;
-        break;
+      // If a single segment still has comma-separated numbers, split if needed
+      const subParts = cand.includes(',') ? cand.split(',').map(stripContactLabel).filter(Boolean) : [cand];
+      for (const sub of subParts) {
+        const p = normalisePhone(sub, hint);
+        if (p?.valid && p.e164 && !seenPhones.has(p.e164)) {
+          seenPhones.add(p.e164);
+          if (!phone) {
+            phone = p.e164;
+            phoneValid = true;
+          } else {
+            additionalPhones.push(p.e164);
+          }
+        }
       }
     }
     if (!phoneValid) {
@@ -278,15 +301,25 @@ export function normalizeHopepitomeRow(
   let email: string | null = null;
   let emailRaw: string | null = null;
   let emailValid = false;
+  const additionalEmails: string[] = [];
   if (SHEET_ERROR_PATTERN.test(emailRawInput)) {
-    warnings.push('SHEET_FORMULA_ERROR_EMAIL');
+    warnings.push('INVALID_EMAIL');
   } else if (!isSheetPlaceholderOrError(emailRawInput)) {
-    const firstEmail = emailRawInput.split(/[,;\s]+/).find((s) => s.includes('@')) ?? emailRawInput;
-    const e = normaliseEmail(firstEmail);
-    if (isValidEmail(e)) {
-      email = e;
-      emailValid = true;
-    } else {
+    const candidates = emailRawInput.split(/[;,\s]+/).map(stripContactLabel).filter((s) => s.includes('@'));
+    const seenEmails = new Set<string>();
+    for (const cand of candidates) {
+      const e = normaliseEmail(cand);
+      if (isValidEmail(e) && e && !seenEmails.has(e)) {
+        seenEmails.add(e);
+        if (!email) {
+          email = e;
+          emailValid = true;
+        } else {
+          additionalEmails.push(e);
+        }
+      }
+    }
+    if (!emailValid) {
       emailRaw = emailRawInput;
       warnings.push('INVALID_EMAIL');
     }
@@ -321,9 +354,11 @@ export function normalizeHopepitomeRow(
       phone,
       phoneRaw,
       phoneValid,
+      additionalPhones,
       email,
       emailRaw,
       emailValid,
+      additionalEmails,
       websiteUrl,
       websiteDomain,
       linkedinUrl: normalizeUrl(raw.linkedinUrl),
@@ -334,6 +369,7 @@ export function normalizeHopepitomeRow(
       socialMediaAuditNotes: (raw.socialMediaAuditNotes ?? '').trim() || null,
       digitalMarketingOpportunity: (raw.digitalMarketingOpportunity ?? '').trim() || null,
       keralaConnection: (raw.keralaConnection ?? '').trim() || null,
+      keralaConnected: isTruthySignal(raw.keralaConnection),
       serviceFitScore,
       socialGapScore,
       smeFitScore,

@@ -590,7 +590,7 @@ function matchesLeadIntelFilters(
     case 'low_engagement':
       return gap.includes('low engagement') || auditNotes.includes('low engagement') || auditNotes.includes('inactive') || Number(l.socialGapScore ?? 0) >= 12;
     case 'kerala_connected':
-      return isTruthySignal(l.keralaConnection as string | null);
+      return typeof l.keralaConnected === 'boolean' ? l.keralaConnected : isTruthySignal(l.keralaConnection as string | null);
     case 'high_service_fit':
       return Number(l.serviceFitScore ?? 0) >= 20;
     case 'awaiting_social_verification':

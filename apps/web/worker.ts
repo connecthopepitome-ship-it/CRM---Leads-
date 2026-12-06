@@ -5,8 +5,9 @@
  * Config: /wrangler.jsonc (run_worker_first: ["/api/*"]).
  */
 import { onRequest } from './functions/api/[[path]]';
+import { scheduledHopepitomeSync, type EdgeEnv } from './functions/api/hopepitome-edge';
 
-export interface WorkerEnv {
+export interface WorkerEnv extends EdgeEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   API_ORIGIN: string;
   EDGE_HMAC_SECRET: string;
@@ -43,5 +44,8 @@ export default {
     }
 
     return response;
+  },
+  async scheduled(_event: unknown, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }) {
+    ctx.waitUntil(scheduledHopepitomeSync(env.DB, env));
   },
 };

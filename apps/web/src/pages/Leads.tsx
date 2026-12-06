@@ -536,7 +536,7 @@ export default function Leads() {
               {rows.map((lead) => {
                 const sla = formatSla(lead.slaStatus, lead.slaDueAt);
                 const slaCls = sla.tone === 'danger' ? 'text-[#D66B68] bg-[#FDF0EF] border-[#F8D7D6]' : sla.tone === 'warning' ? 'text-[#D99A45] bg-[#FEF7EC] border-[#FBE3C3]' : 'text-[#3D7952] bg-[#EAF5E8] border-[#CFE5CB]';
-                const phone = lead.phone || lead.phoneRaw;
+                const phone = lead.phone || (lead.phoneRaw && !String(lead.phoneRaw).startsWith('#') ? lead.phoneRaw : null);
 
                 return (
                   <div
@@ -690,7 +690,16 @@ export default function Leads() {
 
                           {/* Phone */}
                           <td className="px-4 py-3.5 text-xs text-[#202820] font-mono">
-                            {lead.phone ?? lead.phoneRaw ?? lead.email ?? '—'}
+                            {lead.phone ? (
+                              <span>{lead.phone}</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 font-sans">
+                                <span>—</span>
+                                {!lead.phoneValid && lead.externalLeadId && (
+                                  <Badge tone="warning">Phone needs verification</Badge>
+                                )}
+                              </span>
+                            )}
                           </td>
 
                           {/* Assigned to (Team Mode) */}

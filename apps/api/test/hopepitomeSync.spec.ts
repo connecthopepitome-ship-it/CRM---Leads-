@@ -197,8 +197,8 @@ describe('Hopepitome Google Sheets Lead Research Sync', () => {
 
   it('Intelligent qualification filters & partial failure isolation work end-to-end', async () => {
     const rows = [
-      makeRow(1, { 'Priority': 'A', 'Country': 'Qatar', 'Kerala link': 'Yes - Thrissur' }),
-      makeRow(2, { 'Priority': 'A', 'Country': 'UAE', 'Kerala link': 'No verified Kerala link', 'Public business phone': '#ERROR!' }),
+      makeRow(1, { 'Priority': 'A - High priority', 'Country': 'Qatar', 'Kerala link': 'Verified Kerala office in Malappuram' }),
+      makeRow(2, { 'Priority': 'A - High priority', 'Country': 'UAE', 'Kerala link': 'No verified Kerala link', 'Public business phone': '#ERROR!' }),
       makeRow(3, { 'Lead ID': '', 'Company': 'Broken Row Without ID' }), // invalid row
     ];
     const env = await setupWithSheet(rows);
@@ -216,6 +216,11 @@ describe('Hopepitome Google Sheets Lead Research Sync', () => {
     expect(qatarA.status).toBe(200);
     expect(qatarA.body.items).toHaveLength(1);
     expect(qatarA.body.items[0].externalLeadId).toBe('HPT-001');
+
+    const uaeA = await env.admin.get('/leads?segment=high_priority_uae');
+    expect(uaeA.status).toBe(200);
+    expect(uaeA.body.items).toHaveLength(1);
+    expect(uaeA.body.items[0].externalLeadId).toBe('HPT-002');
 
     const kerala = await env.admin.get('/leads?segment=kerala_connected');
     expect(kerala.body.items).toHaveLength(1);

@@ -207,8 +207,33 @@ export default function LeadDetail() {
                     ),
                   ]
                 : null,
-              ['Phone', l.phone ? <span className="whitespace-nowrap">{l.phone}</span> : (l.phoneRaw ? <span>{l.phoneRaw} <Badge tone="warning">Check number</Badge></span> : null)],
-              ['Email', l.email ? <span className="break-all">{l.email}</span> : null],
+              [
+                'Phone',
+                l.phone ? (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="whitespace-nowrap font-medium">{l.phone}</span>
+                    {l.additionalPhones?.map((p, idx) => (
+                      <span key={`${p}-${idx}`} className="whitespace-nowrap text-xs text-[#778477]">{p}</span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>—</span>
+                    <Badge tone="warning">Phone needs verification</Badge>
+                  </span>
+                ),
+              ],
+              [
+                'Email',
+                l.email ? (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="break-all">{l.email}</span>
+                    {l.additionalEmails?.map((em, idx) => (
+                      <span key={`${em}-${idx}`} className="break-all text-xs text-[#778477]">{em}</span>
+                    ))}
+                  </div>
+                ) : null,
+              ],
               ['Address', l.address || null],
               ['Location', [l.city, l.state, l.pincode, l.country].filter(Boolean).join(', ') || null],
               ['Lead Source', (l as any).sourceLabel || sources.data?.find((s) => s.id === (l as any).sourceId || s.key === (l as any).sourceId)?.label || (l as any).sourceId || null],
@@ -312,7 +337,7 @@ function MarketIntelligenceTab({ lead: l }: { lead: Lead }) {
         {extLink(l.linkedinUrl, 'LinkedIn')}
         {extLink(l.instagramUrl, 'Instagram / Social')}
         {extLink(mapsUrl, 'Google Business / Maps')}
-        {sourceUrls.map((url, idx) => extLink(url, `Research Source ${idx + 1}`, `src-${idx}`))}
+        {sourceUrls.map((url, idx) => extLink(url, `Research Source ${idx + 1}`, `${url}-${idx}`))}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

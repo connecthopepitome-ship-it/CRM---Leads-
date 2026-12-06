@@ -195,6 +195,39 @@ export function insightsRoutes(ctx: Ctx): Router {
     res.json({ tiles });
   });
 
+  r.get('/dashboard/metrics', async (req, res) => {
+    const p = P(req);
+    const now = ctx.clock.now();
+    const y = now.getUTCFullYear();
+    const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const fromDate = `${y}-${m}-01`;
+    const pays = (await scoped(ctx, p, 'payments', 'payment', [['status', '==', 'active']])).filter((x) => String(x.date ?? '') >= fromDate);
+    const collectedPaise = pays.reduce((s, x) => s + Number(x.amount ?? 0), 0);
+    const weekly = [
+      { label: 'W1', amount: 0, heightPct: 8 },
+      { label: 'W2', amount: 0, heightPct: 8 },
+      { label: 'W3', amount: 0, heightPct: 8 },
+      { label: 'W4', amount: 0, heightPct: 8 },
+    ];
+    for (const pay of pays) {
+      const day = parseInt(String(pay.date ?? '').slice(8, 10), 10) || 1;
+      const idx = day <= 7 ? 0 : day <= 14 ? 1 : day <= 21 ? 2 : 3;
+      weekly[idx]!.amount += Number(pay.amount ?? 0);
+    }
+    const maxWeek = Math.max(...weekly.map((w) => w.amount), 1);
+    for (const w of weekly) w.heightPct = w.amount > 0 ? Math.max(15, Math.min(100, Math.round((w.amount / maxWeek) * 100))) : 8;
+    const allLeads = await scoped(ctx, p, 'leads', 'lead');
+    const thisMonthLeads = allLeads.filter((l) => String(l.createdAt ?? '') >= fromDate).length;
+    res.json({
+      collected: collectedPaise / 100,
+      collectedPaise,
+      target: 100000,
+      progressPct: Math.round((collectedPaise / 100 / 100000) * 100),
+      weekly,
+      leads: { total: allLeads.length, thisMonth: thisMonthLeads, lastMonth: 0, trendPct: thisMonthLeads > 0 ? 100 : 0 },
+    });
+  });
+
   // API-226 Global search (FR-083)
   r.get('/search', async (req, res) => {
     const p = P(req);

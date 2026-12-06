@@ -3,6 +3,8 @@
  * High-performance edge router with Cloudflare D1 durable persistence and in-memory fallback.
  */
 import { renderDocumentHtml, DEFAULT_HOPEPITOME_COMPANY, type DocInput, amountInWords, upiQrSvg } from '@ss/doc-templates';
+import { handleHopepitomeEdge, type EdgeEnv } from './hopepitome-edge';
+import { isTruthySignal } from '../../../../packages/domain/src/hopepitome';
 import {
   determineTax,
   determinePlaceOfSupply,
@@ -709,8 +711,8 @@ async function getAuthUser(request: Request, db?: D1DatabaseLike): Promise<{ id:
   }
 
   if (token.startsWith('ss_tok_')) {
-    const parts = token.split('_');
-    const userId = parts[2];
+    const lastSep = token.lastIndexOf('_');
+    const userId = lastSep > 'ss_tok_'.length ? token.slice('ss_tok_'.length, lastSep) : token.split('_')[2];
     if (userId && db) {
       try {
         const u = await db.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
@@ -762,7 +764,7 @@ async function addNotification(db: D1DatabaseLike | undefined, title: string, me
   }
 }
 
-export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Promise<Response> {
+export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: EdgeEnv = {}): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/v1/, '').replace(/^\/api/, '');
   const method = request.method.toUpperCase();
@@ -821,6 +823,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
       }
     }
   }
+
+  const hopepitomeRes = await handleHopepitomeEdge(request, db, env, path, method, authUser);
+  if (hopepitomeRes) return hopepitomeRes;
 
   // 1. /app-config
   if (path === '/app-config' || path === '/app-config/') {
@@ -1069,10 +1074,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
           const { results: masterRows } = await db.prepare("SELECT id, type, name FROM masters WHERE type IN ('leadSources', 'products')").all();
           const mMap: Record<string, string> = {};
           for (const m of masterRows || []) mMap[`${(m as any).type}:${(m as any).id}`] = (m as any).name;
-          const items = (results || []).map((r: any) => {
+          let items = (results || []).map((r: any) => {
             let extra: any = {};
             try { extra = r.data_json ? JSON.parse(r.data_json) : {}; } catch { }
             return {
+              ...extra,
               id: r.id,
               name: r.name,
               company: r.company,
@@ -1104,6 +1110,45 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
               version: r.version,
             };
           });
+          const fPriority = (url.searchParams.get('priority') || '').toUpperCase();
+          const fCountry = (url.searchParams.get('country') || '').toLowerCase();
+          const fIndustry = (url.searchParams.get('industry') || '').toLowerCase();
+          const fSegment = url.searchParams.get('segment') || '';
+          const fStage = url.searchParams.get('stage') || '';
+          const fSource = url.searchParams.get('sourceId') || '';
+          if (fStage) items = items.filter((l: any) => l.stage === fStage);
+          if (fSource) items = items.filter((l: any) => l.sourceId === fSource);
+          if (fPriority) items = items.filter((l: any) => String(l.leadPriority || '').toUpperCase() === fPriority);
+          if (fCountry) items = items.filter((l: any) => String(l.country || '').toLowerCase().includes(fCountry));
+          if (fIndustry) items = items.filter((l: any) => String(l.industry || '').toLowerCase().includes(fIndustry) || String(l.servicesRequired || '').toLowerCase().includes(fIndustry));
+          if (fSegment) {
+            items = items.filter((l: any) => {
+              const pri = String(l.leadPriority || '').toUpperCase();
+              const ctry = String(l.country || '').toLowerCase();
+              const ind = String(l.industry || '').toLowerCase();
+              const svc = String(l.servicesRequired || '').toLowerCase();
+              const gap = String(l.digitalMarketingOpportunity || '').toLowerCase();
+              const aud = String(l.socialMediaAuditNotes || '').toLowerCase();
+              const srcSt = String(l.sourceLeadStatus || '').toLowerCase();
+              const conf = String(l.researchConfidence || '').toLowerCase();
+              switch (fSegment) {
+                case 'high_priority_qatar': return pri === 'A' && ctry.includes('qatar');
+                case 'high_priority_uae': return pri === 'A' && (ctry.includes('uae') || ctry.includes('united arab emirates'));
+                case 'travel_tourism': return ind.includes('travel') || ind.includes('tourism') || svc.includes('travel');
+                case 'visa_services': return ind.includes('visa') || svc.includes('visa');
+                case 'company_formation': return ind.includes('company formation') || ind.includes('business setup') || ind.includes('pro ') || svc.includes('company formation');
+                case 'weak_social': return gap.includes('weak') || gap.includes('no social') || gap.includes('absent') || gap.includes('gap') || Number(l.socialGapScore ?? 0) >= 15;
+                case 'low_engagement': return gap.includes('low engagement') || aud.includes('low engagement') || aud.includes('inactive') || Number(l.socialGapScore ?? 0) >= 12;
+                case 'kerala_connected': return typeof l.keralaConnected === 'boolean' ? l.keralaConnected : isTruthySignal(l.keralaConnection);
+                case 'high_service_fit': return Number(l.serviceFitScore ?? 0) >= 20;
+                case 'awaiting_social_verification': return srcSt.includes('verify') || conf.includes('low') || conf.includes('medium') || pri === 'B';
+                default: return true;
+              }
+            });
+          }
+          if (url.searchParams.get('sort') === 'qualificationScore') {
+            items.sort((a: any, b: any) => Number(b.qualificationScore ?? -1) - Number(a.qualificationScore ?? -1));
+          }
           return jsonRes({ items, nextCursor: null });
         } catch (e) {
           console.error('D1 leads fetch error:', e);
@@ -1595,6 +1640,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike): Prom
             const mMap: Record<string, string> = {};
             for (const m of mRows || []) mMap[`${(m as any).type}:${(m as any).id}`] = (m as any).name;
             return jsonRes({
+              ...extra,
               id: row.id,
               name: row.name,
               company: row.company,

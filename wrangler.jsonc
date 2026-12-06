@@ -26,6 +26,9 @@
     "API_ORIGIN": "https://api.salesphere.live",
     "EDGE_HMAC_SECRET": "SaleSphere_Edge_HMAC_Secret_2026_Secure_Key"
   },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "observability": {
     "enabled": true
   }

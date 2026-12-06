@@ -71,7 +71,9 @@ export interface Lead {
   phone: string | null;
   phoneRaw: string | null;
   phoneValid: boolean;
+  additionalPhones?: string[];
   email: string | null;
+  additionalEmails?: string[];
   company: string | null;
   address?: string | null;
   city: string | null;
@@ -110,6 +112,7 @@ export interface Lead {
   socialMediaAuditNotes?: string | null;
   digitalMarketingOpportunity?: string | null;
   keralaConnection?: string | null;
+  keralaConnected?: boolean;
   serviceFitScore?: number | null;
   socialGapScore?: number | null;
   smeFitScore?: number | null;

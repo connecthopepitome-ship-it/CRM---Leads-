@@ -129,7 +129,9 @@ function buildSpreadsheetOwnedPatch(n: NormalizedHopepitomeLead): Record<string,
     phone: n.phone,
     phoneRaw: n.phoneRaw,
     phoneValid: n.phoneValid,
+    additionalPhones: n.additionalPhones,
     email: n.email,
+    additionalEmails: n.additionalEmails,
     websiteUrl: n.websiteUrl,
     websiteDomain: n.websiteDomain,
     linkedinUrl: n.linkedinUrl,
@@ -140,6 +142,7 @@ function buildSpreadsheetOwnedPatch(n: NormalizedHopepitomeLead): Record<string,
     socialMediaAuditNotes: n.socialMediaAuditNotes,
     digitalMarketingOpportunity: n.digitalMarketingOpportunity,
     keralaConnection: n.keralaConnection,
+    keralaConnected: n.keralaConnected,
     serviceFitScore: n.serviceFitScore,
     socialGapScore: n.socialGapScore,
     smeFitScore: n.smeFitScore,
@@ -715,7 +718,10 @@ export function hopepitomeRoutes(ctx: Ctx): Router {
   });
 
   r.get('/admin/integrations/hopepitome/logs', requirePerm('settings:read'), async (req, res) => {
-    res.json(await ctx.db.query('hopepitomeSyncLogs', { orderBy: [['timestamp', 'desc']], ...paging(req) }));
+    const where: [string, '==', unknown][] = [];
+    if (req.query.syncRunId) where.push(['syncRunId', '==', String(req.query.syncRunId)]);
+    if (req.query.operation) where.push(['operation', '==', String(req.query.operation)]);
+    res.json(await ctx.db.query('hopepitomeSyncLogs', { where, orderBy: [['timestamp', 'desc']], ...paging(req) }));
   });
 
   return r;

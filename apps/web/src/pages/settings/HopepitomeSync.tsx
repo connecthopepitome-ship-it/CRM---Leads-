@@ -86,6 +86,41 @@ export function HopepitomeSync() {
   const [syncing, setSyncing] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [previewInfo, setPreviewInfo] = useState<{ headers: string[]; totalRows: number; mappingCheck: HopepitomeState['mappingCheck'] } | null>(null);
+  const [logRunFilter, setLogRunFilter] = useState('');
+  const [logOpFilter, setLogOpFilter] = useState('');
+  const [extraLogs, setExtraLogs] = useState<SyncLogRow[]>([]);
+  const [logNextCursor, setLogNextCursor] = useState<string | null>(null);
+  const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
+
+  const logsQ = useQuery({
+    queryKey: ['hopepitome-logs', logRunFilter, logOpFilter],
+    queryFn: async () => {
+      const p = new URLSearchParams({ limit: '30' });
+      if (logRunFilter) p.set('syncRunId', logRunFilter);
+      if (logOpFilter) p.set('operation', logOpFilter);
+      const res = await get<{ items: SyncLogRow[]; nextCursor: string | null }>(`/admin/integrations/hopepitome/logs?${p.toString()}`);
+      setExtraLogs([]);
+      setLogNextCursor(res.nextCursor ?? null);
+      return res.items;
+    },
+  });
+
+  const loadMoreLogs = async () => {
+    if (!logNextCursor) return;
+    setLoadingMoreLogs(true);
+    try {
+      const p = new URLSearchParams({ limit: '30', cursor: logNextCursor });
+      if (logRunFilter) p.set('syncRunId', logRunFilter);
+      if (logOpFilter) p.set('operation', logOpFilter);
+      const res = await get<{ items: SyncLogRow[]; nextCursor: string | null }>(`/admin/integrations/hopepitome/logs?${p.toString()}`);
+      setExtraLogs((prev) => [...prev, ...res.items]);
+      setLogNextCursor(res.nextCursor ?? null);
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setLoadingMoreLogs(false);
+    }
+  };
 
   useEffect(() => {
     if (!q.data?.config) return;
@@ -370,9 +405,38 @@ export function HopepitomeSync() {
       </Card>
 
       {/* Synchronization Activity History */}
-      <Card title="Synchronization Activity History">
+      <Card
+        title="Synchronization Activity History"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={logRunFilter}
+              onChange={(e) => setLogRunFilter(e.target.value)}
+              className="rounded-lg border border-[#DCE7D9] bg-white px-2.5 py-1 text-xs"
+              aria-label="Filter by Sync Run ID"
+            >
+              <option value="">All Sync Runs</option>
+              {data.runs.map((r) => (
+                <option key={r.id} value={r.id}>{r.id} ({r.trigger})</option>
+              ))}
+            </select>
+            <select
+              value={logOpFilter}
+              onChange={(e) => setLogOpFilter(e.target.value)}
+              className="rounded-lg border border-[#DCE7D9] bg-white px-2.5 py-1 text-xs"
+              aria-label="Filter by Operation"
+            >
+              <option value="">All Operations</option>
+              <option value="Created">Created</option>
+              <option value="Updated">Updated</option>
+              <option value="Skipped">Skipped</option>
+              <option value="Failed">Failed</option>
+            </select>
+          </div>
+        }
+      >
         <Table
-          rows={data.logs}
+          rows={[...(logsQ.data ?? data.logs), ...extraLogs]}
           empty={<p className="text-xs text-[#778477]">No synchronization activity recorded yet.</p>}
           columns={[
             { key: 'timestamp', label: 'Timestamp', render: (r) => <span className="whitespace-nowrap text-xs">{dateTime(r.timestamp)}</span> },
@@ -393,6 +457,13 @@ export function HopepitomeSync() {
             { key: 'errorDetails', label: 'Error Details', render: (r) => <span className="text-xs text-red-600">{r.errorDetails || '—'}</span> },
           ]}
         />
+        {logNextCursor && (
+          <div className="mt-3 flex justify-center">
+            <Button size="sm" variant="secondary" busy={loadingMoreLogs} onClick={() => void loadMoreLogs()}>
+              Load more
+            </Button>
+          </div>
+        )}
       </Card>
     </div>
   );
