@@ -11,7 +11,10 @@ import { useAction, useOptions, type Lead } from '../features/hooks';
 import { StageDialog } from '../features/StageDialog';
 import { Badge, Banner, Button, Card, Dialog, EmptyState, ErrorState, KeyValue, LinkButton, PageHeader, Select, Skeleton, toast } from '../ui';
 import { errorToast } from '../ui/toast';
-import { ExternalLink, Sparkles } from 'lucide-react';
+import {
+  Award, BarChart3, Briefcase, Building2, CheckCircle2, ExternalLink,
+  Globe, Lightbulb, Link2, PhoneCall, ShieldCheck, Sparkles, Star, TrendingUp,
+} from 'lucide-react';
 
 export default function LeadDetail() {
   const { id = '' } = useParams();
@@ -291,99 +294,355 @@ export default function LeadDetail() {
   );
 }
 
+function BrandIcon({ kind }: { kind: 'website' | 'linkedin' | 'instagram' | 'maps' | 'source' }) {
+  if (kind === 'linkedin') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+        <rect width="24" height="24" rx="5" fill="#0A66C2" />
+        <path fill="#fff" d="M7.5 9.5H5v9h2.5v-9zM6.25 5.5a1.45 1.45 0 1 0 0 2.9 1.45 1.45 0 0 0 0-2.9zM19 13.1c0-2.4-1.3-3.8-3.3-3.8-1.3 0-2.1.7-2.4 1.3V9.5H10.9v9h2.5v-4.7c0-1.2.6-2 1.7-2 1 0 1.5.7 1.5 2v4.7H19v-5.4z" />
+      </svg>
+    );
+  }
+  if (kind === 'instagram') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+        <defs>
+          <linearGradient id="ig-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#FD5949" />
+            <stop offset="50%" stopColor="#D6249F" />
+            <stop offset="100%" stopColor="#285AEB" />
+          </linearGradient>
+        </defs>
+        <rect width="24" height="24" rx="6" fill="url(#ig-grad)" />
+        <rect x="6" y="6" width="12" height="12" rx="3.5" fill="none" stroke="#fff" strokeWidth="1.7" />
+        <circle cx="12" cy="12" r="2.8" fill="none" stroke="#fff" strokeWidth="1.7" />
+        <circle cx="15.8" cy="8.2" r="0.9" fill="#fff" />
+      </svg>
+    );
+  }
+  if (kind === 'maps') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+        <path fill="#EA4335" d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74L12 22l4-7.26A7 7 0 0 0 12 2z" />
+        <path fill="#4285F4" d="M12 2a7 7 0 0 1 7 7c0 1.44-.43 2.78-1.18 3.9L12 9V2z" />
+        <path fill="#FBBC04" d="M5.18 12.9A6.97 6.97 0 0 1 5 9c0-2.17.99-4.11 2.54-5.39L12 9l-6.82 3.9z" />
+        <path fill="#34A853" d="M12 22l4-7.26c.73-.52 1.35-1.16 1.82-1.84L12 9l-4 5.74L12 22z" />
+        <circle cx="12" cy="9" r="2.6" fill="#fff" />
+      </svg>
+    );
+  }
+  if (kind === 'website') return <Globe size={15} className="shrink-0 text-[#0284C7]" />;
+  return <Link2 size={14} className="shrink-0 text-[#6366F1]" />;
+}
+
 function MarketIntelligenceTab({ lead: l }: { lead: Lead }) {
   const mapsUrl = l.company
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([l.company, l.city, l.country].filter(Boolean).join(' '))}`
     : null;
   const sourceUrls = (l.researchSources ?? '')
-    .split(/[\s,;]+/)
+    .split(/[\s,;|]+/)
     .map((u) => u.trim())
     .filter((u) => /^https?:\/\//i.test(u));
 
-  const extLink = (href: string | null | undefined, labelText: string, key?: string) =>
+  const scoreCards = [
+    {
+      label: 'Total Score',
+      score: l.qualificationScore,
+      max: 100,
+      icon: Award,
+      bg: 'bg-gradient-to-br from-[#233D2D] to-[#345B43]',
+      text: 'text-white',
+      subText: 'text-[#CFE5CB]',
+      barBg: 'bg-white/20',
+      barFill: 'bg-[#7CE3A1]',
+      iconBox: 'bg-white/15 text-[#7CE3A1]',
+    },
+    {
+      label: 'Service Fit',
+      score: l.serviceFitScore,
+      max: 30,
+      icon: Briefcase,
+      bg: 'bg-white border border-emerald-200/80',
+      text: 'text-[#1E293B]',
+      subText: 'text-emerald-700',
+      barBg: 'bg-emerald-100',
+      barFill: 'bg-emerald-500',
+      iconBox: 'bg-emerald-50 text-emerald-600',
+    },
+    {
+      label: 'Social Gap',
+      score: l.socialGapScore,
+      max: 25,
+      icon: TrendingUp,
+      bg: 'bg-white border border-amber-200/80',
+      text: 'text-[#1E293B]',
+      subText: 'text-amber-700',
+      barBg: 'bg-amber-100',
+      barFill: 'bg-amber-500',
+      iconBox: 'bg-amber-50 text-amber-600',
+    },
+    {
+      label: 'SME Fit',
+      score: l.smeFitScore,
+      max: 15,
+      icon: Building2,
+      bg: 'bg-white border border-blue-200/80',
+      text: 'text-[#1E293B]',
+      subText: 'text-blue-700',
+      barBg: 'bg-blue-100',
+      barFill: 'bg-blue-500',
+      iconBox: 'bg-blue-50 text-blue-600',
+    },
+    {
+      label: 'Market Fit',
+      score: l.marketFitScore,
+      max: 15,
+      icon: Globe,
+      bg: 'bg-white border border-violet-200/80',
+      text: 'text-[#1E293B]',
+      subText: 'text-violet-700',
+      barBg: 'bg-violet-100',
+      barFill: 'bg-violet-500',
+      iconBox: 'bg-violet-50 text-violet-600',
+    },
+    {
+      label: 'Contactability',
+      score: l.contactabilityScore,
+      max: 15,
+      icon: PhoneCall,
+      bg: 'bg-white border border-cyan-200/80',
+      text: 'text-[#1E293B]',
+      subText: 'text-cyan-700',
+      barBg: 'bg-cyan-100',
+      barFill: 'bg-cyan-500',
+      iconBox: 'bg-cyan-50 text-cyan-600',
+    },
+  ];
+
+  const extLink = (
+    href: string | null | undefined,
+    labelText: string,
+    kind: 'website' | 'linkedin' | 'instagram' | 'maps' | 'source',
+    key?: string,
+  ) =>
     href ? (
       <a
         key={key}
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 rounded-full border border-[#DCE7D9] bg-[#F5F9F2] px-3 py-1.5 text-xs font-semibold text-[#233D2D] hover:bg-[#E3EFDF] transition-colors"
+        className="inline-flex items-center gap-2 rounded-xl border border-[#DCE7D9] bg-white px-3.5 py-2 text-xs font-semibold text-[#202820] shadow-2xs hover:border-[#3D7952]/50 hover:bg-[#F5F9F2] transition-all"
       >
+        <BrandIcon kind={kind} />
         <span>{labelText}</span>
-        <ExternalLink size={12} />
+        <ExternalLink size={12} className="text-[#778477]" />
       </a>
     ) : null;
 
+  const hostLabel = (url: string, idx: number) => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return `Research Source ${idx + 1}`;
+    }
+  };
+
+  const confidenceTone =
+    String(l.researchConfidence || '').toLowerCase().includes('high')
+      ? 'success'
+      : String(l.researchConfidence || '').toLowerCase().includes('medium')
+        ? 'warning'
+        : 'neutral';
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        {[
-          { label: 'Total Score', val: l.qualificationScore != null ? `${l.qualificationScore} / 100` : '—' },
-          { label: 'Service Fit', val: l.serviceFitScore != null ? `${l.serviceFitScore} / 30` : '—' },
-          { label: 'Social Gap', val: l.socialGapScore != null ? `${l.socialGapScore} / 25` : '—' },
-          { label: 'SME Fit', val: l.smeFitScore != null ? `${l.smeFitScore} / 15` : '—' },
-          { label: 'Market Fit', val: l.marketFitScore != null ? `${l.marketFitScore} / 15` : '—' },
-          { label: 'Contactability', val: l.contactabilityScore != null ? `${l.contactabilityScore} / 15` : '—' },
-        ].map((s) => (
-          <div key={s.label} className="rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
-            <p className="text-[11px] font-medium text-[#778477]">{s.label}</p>
-            <p className="text-base font-bold text-[#202820] mt-0.5">{s.val}</p>
-          </div>
-        ))}
+      {/* Multicolor Score Breakdown Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {scoreCards.map((s) => {
+          const Icon = s.icon;
+          const pct = s.score != null ? Math.max(0, Math.min(100, Math.round((Number(s.score) / s.max) * 100))) : 0;
+          return (
+            <div key={s.label} className={`rounded-2xl p-3.5 shadow-2xs ${s.bg}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className={`text-[11px] font-semibold ${s.subText}`}>{s.label}</p>
+                <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${s.iconBox}`}>
+                  <Icon size={14} strokeWidth={2.2} />
+                </span>
+              </div>
+              <p className={`mt-2 text-lg font-bold tracking-tight ${s.text}`}>
+                {s.score != null ? (
+                  <>
+                    {s.score} <span className="text-xs font-medium opacity-70">/ {s.max}</span>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </p>
+              <div className={`mt-2.5 h-1.5 w-full overflow-hidden rounded-full ${s.barBg}`}>
+                <div className={`h-full rounded-full transition-all ${s.barFill}`} style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {extLink(l.websiteUrl, 'Website')}
-        {extLink(l.linkedinUrl, 'LinkedIn')}
-        {extLink(l.instagramUrl, 'Instagram / Social')}
-        {extLink(mapsUrl, 'Google Business / Maps')}
-        {sourceUrls.map((url, idx) => extLink(url, `Research Source ${idx + 1}`, `${url}-${idx}`))}
+      {/* Real Brand Logo External Links */}
+      <div className="flex flex-wrap items-center gap-2">
+        {extLink(l.websiteUrl, 'Website', 'website', 'website')}
+        {extLink(l.linkedinUrl, 'LinkedIn', 'linkedin', 'linkedin')}
+        {extLink(l.instagramUrl, 'Instagram / Social', 'instagram', 'instagram')}
+        {extLink(mapsUrl, 'Google Business / Maps', 'maps', 'maps')}
+        {sourceUrls.map((url, idx) => extLink(url, hostLabel(url, idx), 'source', `${url}-${idx}`))}
       </div>
 
+      {/* Professionally Aligned Two-Column Insights */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Qualification &amp; Research Evidence">
-          <KeyValue
-            columns={1}
-            items={[
-              ['Industry / Sector', l.industry || null],
-              ['Services Required', l.servicesRequired || null],
-              ['Digital Marketing Opportunity', l.digitalMarketingOpportunity || null],
-              ['Recommended Next Action', l.recommendedAction || null],
-              ['Research Confidence', l.researchConfidence || null],
-              ['Source Lead Status', l.sourceLeadStatus || null],
-              ['Last Verified Date', l.lastVerifiedDate || null],
-              ['Last Synced At', l.lastSyncedAt ? dateTime(l.lastSyncedAt) : null],
-            ]}
-          />
-          {l.qualificationEvidence && (
-            <div className="mt-3 rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
-              <p className="text-[11px] font-semibold text-[#778477] uppercase mb-1">Company Qualification Evidence</p>
-              <p className="text-xs text-[#202820] whitespace-pre-wrap">{l.qualificationEvidence}</p>
+        {/* Left Column: Qualification & Research Evidence */}
+        <div className="rounded-2xl border border-[#DCE7D9] bg-white p-5 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between border-b border-[#DCE7D9]/70 pb-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                <ShieldCheck size={16} />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-[#202820]">Qualification &amp; Research Evidence</h3>
+                <p className="text-[11px] text-[#778477]">Commercial fit &amp; outreach readiness</p>
+              </div>
             </div>
-          )}
-        </Card>
+            {l.researchConfidence && (
+              <Badge tone={confidenceTone}>{l.researchConfidence} Confidence</Badge>
+            )}
+          </div>
 
-        <Card title="Social &amp; Market Signals">
-          <KeyValue
-            columns={1}
-            items={[
-              ['Google Business Rating', l.googleRating != null ? `${l.googleRating} ★` : null],
-              ['Google Review Count', l.googleReviewCount != null ? String(l.googleReviewCount) : null],
-              ['Company Size Signal', l.companySize || null],
-              ['Kerala Business Connection', l.keralaConnection || null],
-              ['Lead Source', l.leadSource || null],
-              ['Campaign', l.campaign || null],
-              ['Business Segment', l.businessSegment || null],
-              ['Source URLs', l.researchSources || null],
-            ]}
-          />
-          {l.socialMediaAuditNotes && (
-            <div className="mt-3 rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3">
-              <p className="text-[11px] font-semibold text-[#778477] uppercase mb-1">Social Media Audit Notes</p>
-              <p className="text-xs text-[#202820] whitespace-pre-wrap">{l.socialMediaAuditNotes}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Industry / Sector</p>
+              <p className="mt-1 font-semibold text-[#202820]">{l.industry || '—'}</p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Digital Marketing Opportunity</p>
+              <p className="mt-1 font-semibold text-amber-800">{l.digitalMarketingOpportunity || '—'}</p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Source Lead Status</p>
+              <p className="mt-1 font-semibold text-[#202820]">{l.sourceLeadStatus || '—'}</p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Verified / Last Synced</p>
+              <p className="mt-1 font-semibold text-[#202820]">
+                {l.lastVerifiedDate || '—'}
+                {l.lastSyncedAt && <span className="block text-[10px] font-normal text-[#778477] mt-0.5">Synced {dateTime(l.lastSyncedAt)}</span>}
+              </p>
+            </div>
+          </div>
+
+          {l.servicesRequired && (
+            <div className="rounded-xl border border-[#DCE7D9] bg-slate-50/70 p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#647464] mb-1">Services Required</p>
+              <p className="text-xs leading-relaxed text-[#202820] text-left">{l.servicesRequired}</p>
             </div>
           )}
-        </Card>
+
+          {l.recommendedAction && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5">
+              <div className="flex items-center gap-1.5 text-sky-800 mb-1">
+                <Lightbulb size={14} className="shrink-0" />
+                <p className="text-[11px] font-bold uppercase tracking-wide">Recommended Next Action</p>
+              </div>
+              <p className="text-xs leading-relaxed font-medium text-sky-950 text-left">{l.recommendedAction}</p>
+            </div>
+          )}
+
+          {l.qualificationEvidence && (
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5">
+              <div className="flex items-center gap-1.5 text-emerald-800 mb-1">
+                <CheckCircle2 size={14} className="shrink-0" />
+                <p className="text-[11px] font-bold uppercase tracking-wide">Company Qualification Evidence</p>
+              </div>
+              <p className="text-xs leading-relaxed text-[#202820] whitespace-pre-wrap text-left">{l.qualificationEvidence}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Social & Market Signals */}
+        <div className="rounded-2xl border border-[#DCE7D9] bg-white p-5 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between border-b border-[#DCE7D9]/70 pb-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-700 border border-amber-200/70">
+                <BarChart3 size={16} />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-[#202820]">Social &amp; Market Signals</h3>
+                <p className="text-[11px] text-[#778477]">Reputation, presence &amp; attribution</p>
+              </div>
+            </div>
+            {l.googleRating != null && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900">
+                <Star size={13} className="fill-amber-400 text-amber-500" />
+                <span>{l.googleRating}</span>
+                {l.googleReviewCount != null && <span className="font-normal text-amber-700">({l.googleReviewCount} reviews)</span>}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Kerala Business Connection</p>
+              <p className={`mt-1 font-semibold ${l.keralaConnected ? 'text-emerald-700' : 'text-[#202820]'}`}>
+                {l.keralaConnection || '—'}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Business Segment</p>
+              <p className="mt-1 font-semibold text-[#202820]">{l.businessSegment || 'SME'}</p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Lead Source</p>
+              <p className="mt-1 font-semibold text-[#202820]">{l.leadSource || 'Hopepitome Market Intelligence'}</p>
+            </div>
+            <div className="rounded-xl bg-[#F5F9F2] p-3 border border-[#DCE7D9]/70">
+              <p className="text-[11px] font-medium text-[#778477]">Campaign</p>
+              <p className="mt-1 font-semibold text-[#202820]">{l.campaign || '—'}</p>
+            </div>
+          </div>
+
+          {l.companySize && (
+            <div className="rounded-xl border border-[#DCE7D9] bg-slate-50/70 p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#647464] mb-1">Company Size Signal</p>
+              <p className="text-xs leading-relaxed text-[#202820] text-left">{l.companySize}</p>
+            </div>
+          )}
+
+          {l.socialMediaAuditNotes && (
+            <div className="rounded-xl border border-violet-200/80 bg-violet-50/50 p-3.5">
+              <div className="flex items-center gap-1.5 text-violet-800 mb-1">
+                <BarChart3 size={14} className="shrink-0" />
+                <p className="text-[11px] font-bold uppercase tracking-wide">Social Media Audit Notes</p>
+              </div>
+              <p className="text-xs leading-relaxed text-[#202820] whitespace-pre-wrap text-left">{l.socialMediaAuditNotes}</p>
+            </div>
+          )}
+
+          {sourceUrls.length > 0 && (
+            <div className="rounded-xl border border-[#DCE7D9] bg-[#F5F9F2]/60 p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#647464] mb-1.5">Verified Source URLs</p>
+              <div className="space-y-1">
+                {sourceUrls.map((url, idx) => (
+                  <a
+                    key={`detail-${url}-${idx}`}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 text-xs text-[#233D2D] hover:underline break-all text-left"
+                  >
+                    <ExternalLink size={11} className="shrink-0 text-[#3D7952]" />
+                    <span>{url}</span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
