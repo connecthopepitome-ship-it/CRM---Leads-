@@ -1796,9 +1796,23 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
             params.push(authUser.teamId, authUser.teamId);
           }
           const query = `SELECT * FROM customers WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC`;
-          const { results } = await db.prepare(query).bind(...params).all();
+          const [{ results }, { results: invAgg }, { results: actAgg }] = await Promise.all([
+            db.prepare(query).bind(...params).all(),
+            db.prepare("SELECT customer_id, SUM(COALESCE(balance_due, 0)) AS outstanding, SUM(COALESCE(grand_total, 0)) AS total_sales, MAX(updated_at) AS last_inv_at FROM invoices WHERE deleted_at IS NULL AND status != 'cancelled' GROUP BY customer_id").all().catch(() => ({ results: [] })),
+            db.prepare("SELECT record_id, MAX(created_at) AS last_act_at FROM timeline WHERE record_type = 'customer' GROUP BY record_id").all().catch(() => ({ results: [] })),
+          ]);
+          const invByCust = new Map<string, any>();
+          for (const row of invAgg || []) invByCust.set(String((row as any).customer_id), row);
+          const actByCust = new Map<string, string>();
+          for (const row of actAgg || []) actByCust.set(String((row as any).record_id), String((row as any).last_act_at || ''));
+
           const items = (results || []).map((r: any) => {
             const data = r.data_json ? JSON.parse(r.data_json) : {};
+            const invStat = invByCust.get(String(r.id));
+            const lastAct = actByCust.get(String(r.id)) || invStat?.last_inv_at || r.updated_at || r.created_at || null;
+            const primaryContact = Array.isArray(data.contacts) ? (data.contacts.find((c: any) => c.isPrimary) || data.contacts[0]) : null;
+            const defaultAddr = Array.isArray(data.addresses) ? (data.addresses.find((a: any) => a.isDefault) || data.addresses[0]) : null;
+            const resolvedAddr = r.address || r.billing_address || data.billingAddress || (defaultAddr ? [defaultAddr.line1, defaultAddr.line2, defaultAddr.city, defaultAddr.state].filter(Boolean).join(', ') : null);
             return {
               id: r.id,
               code: r.code,
@@ -1811,11 +1825,11 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
               taxId: r.tax_id || data.taxId || r.gstin || null,
               billingAddress: r.billing_address || data.billingAddress || r.address || null,
               shippingAddress: r.shipping_address || data.shippingAddress || null,
-              phone: r.phone,
-              email: r.email,
-              address: r.address,
-              city: r.city,
-              state: r.state,
+              phone: r.phone || primaryContact?.phone || null,
+              email: r.email || primaryContact?.email || null,
+              address: resolvedAddr,
+              city: r.city || defaultAddr?.city || null,
+              state: r.state || defaultAddr?.state || null,
               stateCode: (r.country || data.country || 'IN') !== 'IN' ? '96' : resolveStateAndCode(r.state, r.state_code || data.stateCode, r.gstin).code,
               contacts: data.contacts || [],
               addresses: data.addresses || [],
@@ -1825,6 +1839,9 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
               assignedUserId: r.assigned_user_id || null,
               assignedTo: r.assigned_to || null,
               teamId: r.team_id || null,
+              outstanding: Number(invStat?.outstanding ?? 0),
+              totalSales: Number(invStat?.total_sales ?? 0),
+              lastInteraction: lastAct,
             };
           });
           return jsonRes({ items, nextCursor: null });

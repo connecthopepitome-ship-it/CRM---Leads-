@@ -6,7 +6,7 @@ import { get } from '../lib/api';
 import { useTerm } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
 import { useOptions } from '../features/hooks';
-import { money } from '../lib/format';
+import { date, money } from '../lib/format';
 import { Badge, Button, EmptyState, ErrorState, Input, LinkButton, Skeleton } from '../ui';
 import { 
   Plus, Search, Edit, MoreHorizontal, ChevronRight, Phone, Mail, 
@@ -465,9 +465,13 @@ export default function Customers() {
                     {selectedCustomer.displayName}
                   </h2>
                   <div className="flex items-center gap-3 text-xs text-[#778477] font-mono mt-0.5">
-                    <span>Code: {selectedCustomer.code || 'C-0001'}</span>
-                    <span>•</span>
-                    <span>GSTIN: {selectedCustomer.gstin || '27AABCD1234F1Z5'}</span>
+                    <span>Code: {selectedCustomer.code || '—'}</span>
+                    {(selectedCustomer.gstin || (selectedCustomer as any).taxId) && (
+                      <>
+                        <span>•</span>
+                        <span>Tax ID: {selectedCustomer.gstin || (selectedCustomer as any).taxId}</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -519,13 +523,13 @@ export default function Customers() {
               <div className="rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3.5">
                 <span className="text-[11px] font-semibold text-[#778477] block">Total Sales</span>
                 <span className="text-lg font-extrabold text-[#3D7952] font-mono block mt-0.5">
-                  {money(selectedCustomer.totalSales ?? 5900000)}
+                  {money(selectedCustomer.totalSales ?? 0)}
                 </span>
               </div>
               <div className="rounded-xl border border-[#DCE7D9] bg-[#F5F9F2] p-3.5">
                 <span className="text-[11px] font-semibold text-[#778477] block">Last Interaction</span>
                 <span className="text-base font-extrabold text-[#202820] block mt-0.5">
-                  {selectedCustomer.lastInteraction || '12 Nov 2026'}
+                  {selectedCustomer.lastInteraction ? date(selectedCustomer.lastInteraction) : '—'}
                 </span>
               </div>
             </div>
@@ -540,11 +544,11 @@ export default function Customers() {
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center gap-2 text-[#202820]">
                     <Phone size={14} className="text-[#3D7952]" />
-                    <span className="font-mono">{selectedCustomer.phone || '+91 98450 11108'}</span>
+                    <span className="font-mono">{selectedCustomer.phone || '—'}</span>
                   </div>
                   <div className="flex items-center gap-2 text-[#202820]">
                     <Mail size={14} className="text-[#3D7952]" />
-                    <span>{selectedCustomer.email || 'sharma.textiles@example.com'}</span>
+                    <span>{selectedCustomer.email || '—'}</span>
                   </div>
                 </div>
               </div>
@@ -557,7 +561,7 @@ export default function Customers() {
                 <div className="flex items-start gap-2 text-xs text-[#202820]">
                   <MapPin size={14} className="text-[#3D7952] mt-0.5 shrink-0" />
                   <span>
-                    {selectedCustomer.address || 'Kochi, Kerala, India'}
+                    {selectedCustomer.address || [selectedCustomer.city, selectedCustomer.state].filter(Boolean).join(', ') || '—'}
                   </span>
                 </div>
               </div>
