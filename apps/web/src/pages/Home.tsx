@@ -521,8 +521,8 @@ export default function Home() {
                   <div className="mt-4">
                     <div className="flex items-baseline justify-between">
                       <div className="flex items-baseline gap-1.5">
-                        <span className="text-xl font-extrabold text-[#202820] hover-text-glow">₹{collectedAmount.toLocaleString('en-IN')}</span>
-                        <span className="text-xs text-[#778477] font-medium">/ ₹{targetAmount.toLocaleString('en-IN')}</span>
+                        <span className="text-xl font-extrabold text-[#202820] hover-text-glow">{money(Math.round(collectedAmount * 100))}</span>
+                        <span className="text-xs text-[#778477] font-medium">/ {money(Math.round(targetAmount * 100))}</span>
                       </div>
                       <span className="text-[11px] text-[#778477]">Monthly Target</span>
                     </div>
@@ -539,7 +539,7 @@ export default function Home() {
                       </span>
                       <div className="flex items-end justify-between gap-3 h-28 pt-2 border-b border-[#DCE7D9]/60">
                         {weekly.map((w: any, idx: number) => (
-                          <div key={w.label || idx} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group cursor-pointer" title={`₹${((w.amount || 0) / 100).toLocaleString('en-IN')}`}>
+                          <div key={w.label || idx} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group cursor-pointer" title={money(w.amount || 0)}>
                             <div
                               className={`w-full rounded-t-lg transition-all group-hover:shadow-[0_0_12px_rgba(61,121,82,0.4)] ${w.amount > 0 ? 'bg-[#3D7952] group-hover:bg-[#233D2D]' : 'bg-[#CFE5CB] group-hover:bg-[#3D7952]'}`}
                               style={{ height: `${w.heightPct || 10}%` }}

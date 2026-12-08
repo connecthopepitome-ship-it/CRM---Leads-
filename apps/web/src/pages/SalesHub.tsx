@@ -332,7 +332,7 @@ export default function SalesHub() {
                         {tab === 'invoices' ? 'Total / Balance' : 'Amount'}
                       </span>
                       <span className="font-mono font-extrabold text-sm text-[#202820]">
-                        {amountVal ? money(amountVal) : '₹0'}
+                        {amountVal ? money(amountVal) : money(0)}
                       </span>
                     </div>
 
@@ -399,7 +399,7 @@ export default function SalesHub() {
 
                         {/* Amount */}
                         <td className="px-5 py-3.5 font-mono font-bold text-[#202820]">
-                          {amountVal ? money(amountVal) : '₹29,500'}
+                          {amountVal ? money(amountVal) : money(2950000)}
                         </td>
 
                         {/* Status */}

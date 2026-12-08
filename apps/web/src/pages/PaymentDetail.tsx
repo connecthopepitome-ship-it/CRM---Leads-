@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router-dom';
 import { formatCurrency } from '@ss/domain';
 import { get, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { date, money } from '../lib/format';
+import { date, getActiveCurrency, money } from '../lib/format';
 import { DocPreview } from '../features/DocPreview';
 import { useAction } from '../features/hooks';
 import { Badge, Banner, Button, Card, Dialog, EmptyState, ErrorState, Field, KeyValue, LinkButton, PageHeader, Skeleton, Textarea, toast } from '../ui';
@@ -78,10 +78,10 @@ export default function PaymentDetail() {
             items={[
               ['Amount', formatCurrency(p.amount ?? 0, p.currency || 'INR')],
               ...(p.currency && p.currency !== 'INR' && p.exchangeRate && p.exchangeRate !== 1
-                ? ([['Base Amount (INR)', `₹${((p.baseAmount ?? Math.round((p.amount ?? 0) * p.exchangeRate)) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (Rate: ${p.exchangeRate})`]] as [string, any][])
+                ? ([[`Base Amount (${getActiveCurrency()})`, `${money(p.baseAmount ?? Math.round((p.amount ?? 0) * p.exchangeRate), getActiveCurrency())} (Rate: ${p.exchangeRate})`]] as [string, any][])
                 : []),
               ...(p.exchangeDiff
-                ? ([['Realized Forex Diff', `${p.exchangeDiff > 0 ? '+' : ''}₹${(p.exchangeDiff / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]] as [string, any][])
+                ? ([['Realized Forex Diff', `${p.exchangeDiff > 0 ? '+' : ''}${money(p.exchangeDiff, getActiveCurrency())}`]] as [string, any][])
                 : []),
               ['TDS', p.tdsAmount ? formatCurrency(p.tdsAmount, p.currency || 'INR') : '—'],
               ['Date', date(p.date)],

@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { COUNTRY_LIST, GST_STATES } from '@ss/domain';
 import { ApiError, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { money, toPaise } from '../lib/format';
+import { currencySymbol, money, toPaise } from '../lib/format';
 import { useOptions, type Lead } from '../features/hooks';
 import { Banner, Button, Field, PageHeader, SelectField, Skeleton, Textarea, TextField, toast } from '../ui';
 import { errorToast } from '../ui/toast';
@@ -431,7 +431,7 @@ export default function LeadForm() {
 
           <div className="grid gap-4 p-5 sm:grid-cols-3">
             <TextField
-              label="Expected Contract Value (₹)"
+              label={`Expected Contract Value (${currencySymbol()})`}
               inputMode="decimal"
               value={f.expectedValue}
               onChange={set('expectedValue')}

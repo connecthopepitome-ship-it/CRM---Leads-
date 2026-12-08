@@ -1,6 +1,35 @@
-import { displayDate, formatINR, istDate } from '@ss/domain';
+import { CURRENCIES, displayDate, formatCurrency, istDate } from '@ss/domain';
 
-export const money = (paise: number | null | undefined) => formatINR(Number(paise ?? 0));
+let activeCurrency = (() => {
+  try {
+    return (typeof window !== 'undefined' && localStorage.getItem('ss-base-currency')) || 'INR';
+  } catch {
+    return 'INR';
+  }
+})();
+
+export function setActiveCurrency(code: string | null | undefined) {
+  const c = String(code || 'INR').trim().toUpperCase();
+  if (!c) return;
+  activeCurrency = c;
+  try {
+    if (typeof window !== 'undefined') localStorage.setItem('ss-base-currency', c);
+  } catch {
+    // ignore
+  }
+}
+
+export function getActiveCurrency(): string {
+  return activeCurrency;
+}
+
+export function currencySymbol(code?: string | null): string {
+  const c = String(code || activeCurrency || 'INR').toUpperCase();
+  return CURRENCIES[c]?.symbol ?? c;
+}
+
+export const money = (paise: number | null | undefined, currencyCode?: string | null) =>
+  formatCurrency(Number(paise ?? 0), currencyCode || activeCurrency);
 
 export const date = (d: string | null | undefined) => {
   if (!d) return '—';
@@ -65,8 +94,8 @@ export const today = () => {
 
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 export const label = (s: string | null | undefined) => (s ? s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '');
-/** rupees string → paise */
-export const toPaise = (v: string | number) => Math.round(Number(String(v).replace(/[₹,\s]/g, '')) * 100) || 0;
+/** decimal amount string → minor units (paise/fils/cents) */
+export const toPaise = (v: string | number) => Math.round(Number(String(v).replace(/[^0-9.-]/g, '')) * 100) || 0;
 
 export const STAGE_LABELS: Record<string, string> = {
   new: 'New',

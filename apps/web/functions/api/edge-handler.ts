@@ -858,6 +858,8 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
       gstRegistered: isTaxReg,
       taxRegistered: isTaxReg,
       taxRegime: comp.taxRegime || 'IN_GST',
+      baseCurrency: comp.baseCurrency || comp.currency || 'INR',
+      currency: comp.currency || comp.baseCurrency || 'INR',
       gstin: isTaxReg ? (comp.gstin || null) : null,
       stateCode: comp.stateCode || '29',
       unregisteredInvoiceTitle: comp.unregisteredInvoiceTitle || 'INVOICE',

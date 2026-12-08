@@ -31,6 +31,8 @@ export function platformRoutes(ctx: Ctx): Router {
       appName: s.branding.appName, companyName: company?.tradeName ?? company?.legalName ?? s.branding.appName,
       branding: s.branding, terminology: s.terminology, mode: s.mode.mode, modules: s.modules, version: APP_VERSION,
       vapidPublicKey: ctx.cfg.fcmVapidPublicKey, gstRegistered: !!company?.gstRegistered,
+      baseCurrency: (company as any)?.baseCurrency ?? (company as any)?.currency ?? 'INR',
+      currency: (company as any)?.currency ?? (company as any)?.baseCurrency ?? 'INR',
     });
   });
 

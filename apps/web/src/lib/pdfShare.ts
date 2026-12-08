@@ -142,7 +142,7 @@ export async function sharePdfViaWhatsApp({
 
     // 3. Message text for WhatsApp (NO web link included)
     const greeting = partyName ? `Dear ${partyName},` : 'Hello,';
-    const balanceNotice = balanceDueText ? `\nBalance Due: ₹${balanceDueText}` : '';
+    const balanceNotice = balanceDueText ? `\nBalance Due: ${balanceDueText}` : '';
     const messageText = `${greeting}\n\nPlease find attached official ${typeLabel} *${docNumber}* from *HopEpitome Strategics*.${balanceNotice}\n\nThank you for choosing HopEpitome Strategics.`;
 
     // 4. Mobile / Web Share API with native file attachment

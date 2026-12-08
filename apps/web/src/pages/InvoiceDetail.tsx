@@ -6,7 +6,7 @@ import { renderTemplate } from '@ss/domain';
 import { api, get, post } from '../lib/api';
 import { useAppConfig } from '../lib/appConfig';
 import { useAuth } from '../lib/auth';
-import { date, money } from '../lib/format';
+import { currencySymbol, date, money } from '../lib/format';
 import { DocPreview } from '../features/DocPreview';
 import { useAction, useOptions } from '../features/hooks';
 import { Badge, Banner, Button, Card, Dialog, EmptyState, ErrorState, Field, LinkButton, SelectField, Skeleton, Table, Textarea, toast } from '../ui';
@@ -860,7 +860,7 @@ function CreditNoteDialog({ invoice, initialReissue = false, onClose }: { invoic
           ]}
         />
         {mode === 'amount' && (
-          <Field label="Amount to credit (₹)" required>
+          <Field label={`Amount to credit (${currencySymbol((invoice as any).currency)})`} required>
             {(fid) => (
               <input
                 id={fid}

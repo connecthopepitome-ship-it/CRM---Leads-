@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { GST_STATES, COUNTRIES, COUNTRY_LIST, CURRENCIES, UAE_EMIRATES, validateGstin, validateTrn } from '@ss/domain';
 import { get, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { setActiveCurrency } from '../../lib/format';
 import { useAction } from '../../features/hooks';
 import { Banner, Button, Card, SelectField, TextField, toast } from '../../ui';
 import { errorToast } from '../../ui/toast';
@@ -169,7 +170,10 @@ export function Company() {
       });
     },
     [['company'], ['app-config'], ['appConfig']],
-    () => toast('Company settings saved successfully')
+    () => {
+      setActiveCurrency(f.baseCurrency);
+      toast('Company settings saved successfully');
+    }
   );
 
   const ro = !perm('settings:write');

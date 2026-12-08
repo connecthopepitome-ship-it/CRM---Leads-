@@ -7,7 +7,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CURRENCIES, formatCurrency } from '@ss/domain';
 import { ApiError, get, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { date, money, toPaise, today, uid } from '../lib/format';
+import { currencySymbol, date, getActiveCurrency, money, toPaise, today, uid } from '../lib/format';
 import { useOptions } from '../features/hooks';
 import { Banner, Button, Field, PageHeader, SelectField, Table, Textarea, TextField, toast } from '../ui';
 import { errorToast } from '../ui/toast';
@@ -331,7 +331,7 @@ export default function PaymentForm() {
                     value={f.exchangeRate}
                     onChange={set('exchangeRate')}
                     placeholder="e.g. 84.00"
-                    hint={`Equivalent: ₹${(((Number(f.amount) || 0) * (Number(f.exchangeRate) || 1))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR`}
+                    hint={`Equivalent: ${money(Math.round((Number(f.amount) || 0) * (Number(f.exchangeRate) || 1) * 100), getActiveCurrency())} ${getActiveCurrency()}`}
                   />
                 )}
               </div>
@@ -420,7 +420,7 @@ export default function PaymentForm() {
 
             <div className="grid gap-4 p-5 sm:grid-cols-2">
               <TextField
-                label="TDS Deducted by Payer (₹)"
+                label={`TDS Deducted by Payer (${currencySymbol()})`}
                 inputMode="decimal"
                 value={f.tds}
                 onChange={set('tds')}
@@ -532,7 +532,7 @@ export default function PaymentForm() {
                     {f.currency !== 'INR' && (
                       <div className="flex justify-between text-xs text-slate-500 font-mono">
                         <span>Base (INR):</span>
-                        <span>₹{(((Number(f.amount) || 0) * (Number(f.exchangeRate) || 1))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        <span>{money(Math.round((Number(f.amount) || 0) * (Number(f.exchangeRate) || 1) * 100), getActiveCurrency())}</span>
                       </div>
                     )}
                     {f.tds && (

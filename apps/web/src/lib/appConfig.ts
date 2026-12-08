@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { get } from './api';
+import { setActiveCurrency } from './format';
 
 export interface AppConfig {
   appName: string;
@@ -13,13 +14,25 @@ export interface AppConfig {
   gstRegistered: boolean;
   taxRegistered?: boolean;
   taxRegime?: string;
+  baseCurrency?: string;
+  currency?: string;
   gstin?: string | null;
   stateCode?: string;
   unregisteredInvoiceTitle?: string;
 }
 
 export function useAppConfig() {
-  return useQuery({ queryKey: ['app-config'], queryFn: () => get<AppConfig>('/app-config'), staleTime: 60_000 });
+  const q = useQuery({ queryKey: ['app-config'], queryFn: () => get<AppConfig>('/app-config'), staleTime: 60_000 });
+  useEffect(() => {
+    const c = q.data?.baseCurrency || q.data?.currency;
+    if (c) setActiveCurrency(c);
+  }, [q.data?.baseCurrency, q.data?.currency]);
+  return q;
+}
+
+export function useBaseCurrency(): string {
+  const q = useAppConfig();
+  return q.data?.baseCurrency || q.data?.currency || 'INR';
 }
 
 /** `term('leads', 'Leads')` → the Admin's word for it (e.g. "Enquiries"), else the default. */
