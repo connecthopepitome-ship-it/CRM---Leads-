@@ -56,5 +56,36 @@ export function referenceRequired(mode: PaymentMode): boolean {
   return mode !== 'cash';
 }
 export function normaliseRef(ref: string): string {
-  return ref.replace(/\s+/g, '').toUpperCase();
+  return ref.trim().replace(/\s+/g, '').toUpperCase();
+}
+
+export interface PaymentValidationInput {
+  customerId?: string | null;
+  amount: number;
+  tdsAmount?: number;
+  tdsSection?: string | null;
+  mode: string;
+  reference?: string | null;
+  date: string;
+  todayIso: string;
+}
+
+export function validatePaymentFields(i: PaymentValidationInput): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!i.customerId?.trim()) errors.customerId = 'Select a customer';
+  if (!Number.isFinite(i.amount) || i.amount <= 0) errors.amount = 'Enter an amount greater than 0';
+  const tds = Number(i.tdsAmount ?? 0);
+  if (!Number.isFinite(tds) || tds < 0 || (i.amount > 0 && tds >= i.amount)) {
+    errors.tds = "TDS can't be equal to or more than the amount received";
+  }
+  if (tds > 0 && !i.tdsSection?.trim()) {
+    errors.tdsSection = 'Enter the TDS section, e.g. 194J';
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(i.date) || i.date > i.todayIso) {
+    errors.date = 'Receipt date cannot be in the future';
+  }
+  if (i.mode !== 'cash' && !i.reference?.trim()) {
+    errors.reference = 'Enter UTR / reference';
+  }
+  return errors;
 }

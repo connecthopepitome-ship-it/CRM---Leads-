@@ -4557,12 +4557,36 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
 
   // /payments/utr-check
   if (path.startsWith('/payments/utr-check')) {
-    const ref = url.searchParams.get('ref') || '';
-    if (!ref || !db) return jsonRes({ usedBy: null });
+    const rawRef = url.searchParams.get('ref') || '';
+    const normRef = rawRef.trim().replace(/\s+/g, '').toUpperCase();
+    if (!normRef || !db) return jsonRes({ usedBy: null });
     try {
-      const row: any = await db.prepare("SELECT receipt_no, customer_name FROM payments WHERE reference = ? AND status = 'active' AND deleted_at IS NULL LIMIT 1").bind(ref.trim()).first();
-      return jsonRes({ usedBy: row?.receipt_no ? `${row.receipt_no} (${row.customer_name})` : null });
-    } catch (e) {
+      const active: any = await db.prepare(
+        "SELECT id, receipt_no, customer_name, amount, date, currency FROM payments WHERE UPPER(REPLACE(COALESCE(reference, ''), ' ', '')) = ? AND status = 'active' AND deleted_at IS NULL LIMIT 1"
+      ).bind(normRef).first();
+      if (active?.receipt_no) {
+        return jsonRes({
+          usedBy: `${active.receipt_no} (${active.customer_name})`,
+          receiptId: active.id,
+          receiptNo: active.receipt_no,
+          amount: active.amount,
+          date: active.date,
+          currency: active.currency || 'INR',
+        });
+      }
+      const reversed: any = await db.prepare(
+        "SELECT id, receipt_no, customer_name, amount, date, currency FROM payments WHERE UPPER(REPLACE(COALESCE(reference, ''), ' ', '')) = ? AND status = 'reversed' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1"
+      ).bind(normRef).first();
+      if (reversed?.receipt_no) {
+        return jsonRes({
+          usedBy: null,
+          reversedUsedBy: reversed.receipt_no,
+          reversedReceiptId: reversed.id,
+          reversedReceiptNo: reversed.receipt_no,
+        });
+      }
+      return jsonRes({ usedBy: null });
+    } catch {
       return jsonRes({ usedBy: null });
     }
   }
@@ -4719,7 +4743,7 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
             FROM payments p
             LEFT JOIN customers c ON p.customer_id = c.id
             WHERE p.deleted_at IS NULL
-            ORDER BY p.date DESC, p.created_at DESC
+            ORDER BY p.created_at DESC, p.receipt_no DESC
           `).all();
 
           const items = await Promise.all(
@@ -4770,31 +4794,73 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
       const body = (await request.json().catch(() => ({}))) as any;
       if (!db) return jsonRes({ error: 'Database required' }, 500);
 
-      const customerId = body.customerId;
-      if (!customerId) {
-        return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Customer is required', status: 422 }, 422);
+      const idemKey = (request.headers.get('Idempotency-Key') || '').trim();
+      if (idemKey) {
+        const existingIdem: any = await db.prepare(
+          "SELECT id, receipt_no FROM payments WHERE json_extract(data_json, '$.idempotencyKey') = ? AND deleted_at IS NULL LIMIT 1"
+        ).bind(idemKey).first().catch(() => null);
+        if (existingIdem?.id) {
+          return jsonRes({ id: existingIdem.id, receiptNo: existingIdem.receipt_no }, 200);
+        }
       }
 
+      const customerId = String(body.customerId || '').trim();
       const grossAmount = Number(body.amount);
-      if (!grossAmount || grossAmount <= 0) {
-        return jsonRes({ type: 'https://salesphere.live/errors/validation', title: 'Payment amount must be greater than zero', status: 422, message: 'Amount must be greater than zero' }, 422);
+      const tdsAmount = body.tdsAmount !== undefined && body.tdsAmount !== null ? Number(body.tdsAmount) : 0;
+      const tdsSection = String(body.tdsSection || '').trim() || null;
+      const mode = String(body.mode || 'neft').trim().toLowerCase();
+      const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).trim();
+      const todayIso = new Date().toISOString().slice(0, 10);
+      let reference = String(body.reference || '').trim().replace(/\s+/g, '').toUpperCase() || null;
+
+      const fieldErrors: Record<string, string> = {};
+      if (!customerId) fieldErrors.customerId = 'Select a customer';
+      if (!Number.isFinite(grossAmount) || grossAmount <= 0) fieldErrors.amount = 'Enter an amount greater than 0';
+      if (!Number.isFinite(tdsAmount) || tdsAmount < 0 || (grossAmount > 0 && tdsAmount >= grossAmount)) {
+        fieldErrors.tds = "TDS can't be equal to or more than the amount received";
+      }
+      if (tdsAmount > 0 && !tdsSection) {
+        fieldErrors.tdsSection = 'Enter the TDS section, e.g. 194J';
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || dateStr > todayIso) {
+        fieldErrors.date = 'Receipt date cannot be in the future';
+      }
+      if (mode !== 'cash' && !reference) {
+        fieldErrors.reference = 'Enter UTR / reference';
+      }
+      if (Object.keys(fieldErrors).length > 0) {
+        const firstMsg = Object.values(fieldErrors)[0]!;
+        return jsonRes({
+          type: 'https://salesphere.live/errors/validation',
+          code: 'VALIDATION_FAILED',
+          title: firstMsg,
+          message: firstMsg,
+          status: 400,
+          errors: fieldErrors,
+        }, 400);
       }
 
-      const tdsAmount = Number(body.tdsAmount) || 0;
-      const netAmount = Math.max(0, grossAmount - tdsAmount);
-      const mode = body.mode || 'neft';
-      const reference = (body.reference || '').trim() || null;
+      if (mode === 'cash' && !reference) {
+        const countRow: any = await db.prepare("SELECT COUNT(*) as cnt FROM payments WHERE mode = 'cash'").first().catch(() => ({ cnt: 0 }));
+        const seq = String(Number(countRow?.cnt || 0) + 1).padStart(3, '0');
+        reference = `CASH-${dateStr.replace(/-/g, '')}-${seq}`;
+      }
 
-      if (reference && !body.utrOverrideReason) {
-        const dup: any = await db.prepare("SELECT receipt_no FROM payments WHERE reference = ? AND customer_id = ? AND mode = ? AND status = 'active' AND deleted_at IS NULL LIMIT 1").bind(reference, customerId, mode).first();
+      const netAmount = grossAmount - tdsAmount;
+
+      if (reference && mode !== 'cash' && !body.utrOverrideReason) {
+        const dup: any = await db.prepare(
+          "SELECT id, receipt_no, amount, date FROM payments WHERE UPPER(REPLACE(COALESCE(reference, ''), ' ', '')) = ? AND status = 'active' AND deleted_at IS NULL LIMIT 1"
+        ).bind(reference).first();
         if (dup?.receipt_no) {
           return jsonRes({
             type: 'https://salesphere.live/errors/duplicate',
             code: 'UTR_DUPLICATE',
-            title: `Duplicate reference ${reference} already used by receipt ${dup.receipt_no}`,
-            status: 422,
-            body: { usedBy: dup.receipt_no },
-          }, 422);
+            title: `UTR already used on ${dup.receipt_no}`,
+            status: 400,
+            errors: { reference: `UTR already used on ${dup.receipt_no}` },
+            body: { usedBy: dup.receipt_no, receiptId: dup.id, amount: dup.amount, date: dup.date },
+          }, 400);
         }
       }
 
@@ -4803,7 +4869,6 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
 
       const nextPayNum = await getNextDocNumber(db, 'payments', 'receipt_no', 'RCT/26-27/');
       const payId = 'pay-' + Date.now();
-      const dateStr = body.date || new Date().toISOString().slice(0, 10);
 
       let plannedAllocations: { invoiceId: string; amount: number }[] = [];
       let advance = 0;
@@ -4891,9 +4956,10 @@ export async function handleEdgeApi(request: Request, db?: D1DatabaseLike, env: 
           advance,
           JSON.stringify({
             bankAccountId: body.bankAccountId || null,
-            tdsSection: body.tdsSection || null,
+            tdsSection: tdsSection,
             note: body.note || null,
             utrOverrideReason: body.utrOverrideReason || null,
+            idempotencyKey: idemKey || null,
             netAmount,
             currency: payCurrency,
             exchangeRate: payExchangeRate,

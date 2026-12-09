@@ -187,15 +187,25 @@ export const PaymentBody = z.object({
   customerId: id,
   date: isoDate,
   amount: paise.positive(),
+  currency: optStr(10),
+  exchangeRate: z.number().positive().optional(),
   mode: z.enum(PAYMENT_MODES),
   reference: optStr(60),
   bankAccountId: optStr(64),
   tdsAmount: paise.min(0).optional(),
-  tdsSection: optStr(10),
+  tdsSection: optStr(20),
   proofFileId: optStr(64),
   note: optStr(1000),
   allocation: z.object({ mode: z.enum(['auto', 'manual']), preferInvoiceId: id.optional(), items: z.array(z.object({ invoiceId: id, amount: paise.positive() })).optional() }).optional(),
   utrOverrideReason: optStr(500),
+}).superRefine((v, ctx) => {
+  const tds = v.tdsAmount ?? 0;
+  if (tds >= v.amount) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tdsAmount'], message: "TDS can't be equal to or more than the amount received" });
+  }
+  if (tds > 0 && !v.tdsSection?.trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tdsSection'], message: 'Enter the TDS section, e.g. 194J' });
+  }
 });
 export const ReverseBody = z.object({ reason: z.string().trim().min(3).max(500) });
 export const ApplyAdvanceBody = z.object({ invoiceId: id, amount: paise.positive() });

@@ -481,14 +481,16 @@ export function Shell() {
         </NavLink>
 
         {/* Central Circular Create Action */}
-        <button
-          type="button"
-          onClick={() => setQuickAddMenuOpen(true)}
-          className="flex h-12 w-12 -mt-6 items-center justify-center rounded-full bg-[#3D7952] text-white shadow-lg active:scale-95 transition-transform border-4 border-[#EDF5EA] hover:bg-[#233D2D]"
-          aria-label="Quick Create"
-        >
-          <Plus size={24} strokeWidth={2.8} />
-        </button>
+        {loc.pathname !== '/sales/payments/new' && (
+          <button
+            type="button"
+            onClick={() => setQuickAddMenuOpen(true)}
+            className="flex h-12 w-12 -mt-6 items-center justify-center rounded-full bg-[#3D7952] text-white shadow-lg active:scale-95 transition-transform border-4 border-[#EDF5EA] hover:bg-[#233D2D]"
+            aria-label="Quick Create"
+          >
+            <Plus size={24} strokeWidth={2.8} />
+          </button>
+        )}
 
         <NavLink
           to="/sales"

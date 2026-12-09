@@ -238,6 +238,15 @@ img, svg, video, canvas, audio, iframe, embed, object {
   background: #ffffff;
 }
 
+@media (max-width: 767px) {
+  .payment-form-scope input,
+  .payment-form-scope select,
+  .payment-form-scope textarea {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+}
+
 /* Sleek sage-green scrollbar for Grovia minimalist aesthetic */
 ::-webkit-scrollbar {
   width: 6px;

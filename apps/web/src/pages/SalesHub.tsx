@@ -121,7 +121,16 @@ export default function SalesHub() {
     : [];
 
   const rawRows = q.data?.items ?? [];
-  const rows = rawRows.length > 0 ? rawRows : fallback;
+  const baseRows = rawRows.length > 0 ? rawRows : fallback;
+  const rows =
+    tab === 'payments'
+      ? [...baseRows].sort((a, b) => {
+          const ra = String(a.receiptNo ?? a.number ?? '');
+          const rb = String(b.receiptNo ?? b.number ?? '');
+          if (ra && rb && ra !== rb) return rb.localeCompare(ra);
+          return String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''));
+        })
+      : baseRows;
 
   const g = (r: Row) => {
     if (!r) return 0;
@@ -207,28 +216,28 @@ export default function SalesHub() {
           {tab === 'quotes' && can('quote', 'create') && (
             <LinkButton to="/sales/quotes/new" variant="primary" className="w-full justify-center py-2.5 font-bold shadow-xs text-xs">
               <Plus size={15} strokeWidth={2.5} />
-              <span>+ New Quotation</span>
+              <span>New Quotation</span>
             </LinkButton>
           )}
 
           {tab === 'orders' && (
             <LinkButton to="/sales/orders/new" variant="primary" className="w-full justify-center py-2.5 font-bold shadow-xs text-xs">
               <Plus size={15} strokeWidth={2.5} />
-              <span>+ New Sales Order</span>
+              <span>New Sales Order</span>
             </LinkButton>
           )}
 
           {tab === 'invoices' && can('invoice', 'create') && (
             <LinkButton to="/sales/invoices/new" variant="primary" className="w-full justify-center py-2.5 font-bold shadow-xs text-xs">
               <Plus size={15} strokeWidth={2.5} />
-              <span>+ New Invoice</span>
+              <span>New Invoice</span>
             </LinkButton>
           )}
 
           {tab === 'payments' && can('payment', 'create') && (
             <LinkButton to="/sales/payments/new" variant="primary" className="w-full justify-center py-2.5 font-bold shadow-xs text-xs">
               <Plus size={15} strokeWidth={2.5} />
-              <span>+ Record Payment</span>
+              <span>Record Payment</span>
             </LinkButton>
           )}
         </div>
@@ -307,8 +316,16 @@ export default function SalesHub() {
               return (
                 <div
                   key={row.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => nav(`/sales/${tab}/${row.id}`)}
-                  className="rounded-2xl border border-[#DCE7D9] bg-white p-4 shadow-2xs hover:border-[#CFE5CB] active:bg-[#F5F9F2] transition-colors cursor-pointer space-y-3"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      nav(`/sales/${tab}/${row.id}`);
+                    }
+                  }}
+                  className="min-h-[44px] rounded-2xl border border-[#DCE7D9] bg-white p-4 shadow-2xs hover:border-[#CFE5CB] active:bg-[#F5F9F2] transition-colors cursor-pointer space-y-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className={`font-bold text-sm ${row.status === 'reversed' ? 'line-through text-slate-400' : 'text-[#3D7952]'}`}>
@@ -324,6 +341,11 @@ export default function SalesHub() {
                     <p className="text-xs text-[#778477] mt-0.5 font-medium">
                       {dateLabel}
                     </p>
+                    {tab === 'payments' && row.status === 'reversed' && Boolean((row.reversal as any)?.reason) && (
+                      <p className="text-xs text-red-600 mt-0.5 truncate">
+                        Reversed: {String((row.reversal as any).reason)}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between pt-2 border-t border-[#DCE7D9]/60">
